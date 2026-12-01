@@ -49,6 +49,9 @@ import com.qtsurfer.api.client.model.LiveRun;
 import com.qtsurfer.api.client.model.LiveRunCompact;
 import com.qtsurfer.api.client.model.LiveRunDetail;
 import com.qtsurfer.api.client.model.LiveRunWithStream;
+import com.qtsurfer.api.client.model.LiveInstrumentPage;
+import com.qtsurfer.api.client.model.LiveTradePage;
+import com.qtsurfer.api.client.model.SignalDeliveryPage;
 import com.qtsurfer.api.client.model.LiveSignalPage;
 import com.qtsurfer.api.client.model.LiveStreamRevoked;
 import com.qtsurfer.api.client.model.LiveStreamUrl;
@@ -68,6 +71,7 @@ import com.qtsurfer.api.sdk.DownloadFormat;
 import com.qtsurfer.api.sdk.LivePaperEquityQuery;
 import com.qtsurfer.api.sdk.LiveConnection;
 import com.qtsurfer.api.sdk.LiveConnectionOptions;
+import com.qtsurfer.api.sdk.LiveRunSnapshot;
 import com.qtsurfer.api.sdk.LiveSignalsQuery;
 import com.qtsurfer.api.sdk.LiveCommandRequestBuilder;
 import com.qtsurfer.api.sdk.Strategy;
@@ -79,6 +83,7 @@ import com.qtsurfer.api.sdk.ValidationOutcome;
 import com.qtsurfer.api.sdk.errors.QTSAuthError;
 import com.qtsurfer.api.sdk.errors.QTSDownloadError;
 import com.qtsurfer.api.sdk.errors.QTSError;
+import com.qtsurfer.api.sdk.errors.QTSLiveSignalCursorExpiredError;
 import com.qtsurfer.api.sdk.internal.ApiCalls;
 import com.qtsurfer.api.sdk.internal.ApiClients;
 import com.qtsurfer.api.sdk.internal.DatasetUploads;
@@ -1033,7 +1038,120 @@ public final class AuthenticatedClient {
     public LiveRunDetail getLiveRun(String runId) {
         Objects.requireNonNull(runId, "runId");
         return withRefreshOn401(() -> callDataset(
-                () -> liveExecutionApi.getLiveRun(runId), "getLiveRun"));
+                () -> liveExecutionApi.getLiveRun(runId, null), "getLiveRun"));
+    }
+
+    /**
+     * Read a live run with its cache validator, or confirm an earlier snapshot is current.
+     *
+     * @param runId canonical live run id
+     * @param ifNoneMatch ETag from an earlier read of this run, or null for a full read
+     * @return the run and its ETag, or an unchanged result with no run body
+     * @throws QTSError when the API rejects the request
+     */
+    public LiveRunSnapshot getLiveRun(String runId, String ifNoneMatch) {
+        Objects.requireNonNull(runId, "runId");
+        return withRefreshOn401(() -> {
+            try {
+                var response = liveExecutionApi.getLiveRunWithHttpInfo(runId, ifNoneMatch);
+                String etag = response.getHeaders().entrySet().stream()
+                        .filter(header -> header.getKey().equalsIgnoreCase("ETag"))
+                        .flatMap(header -> header.getValue().stream())
+                        .findFirst().orElse(null);
+                return new LiveRunSnapshot(false, etag, response.getData());
+            } catch (ApiException e) {
+                if (e.getCode() == 304) {
+                    String etag = e.getResponseHeaders() == null ? ifNoneMatch
+                            : e.getResponseHeaders().firstValue("ETag").orElse(ifNoneMatch);
+                    return new LiveRunSnapshot(true, etag, null);
+                }
+                throw new QTSError("getLiveRun call failed: " + describe(e), e);
+            }
+        });
+    }
+
+    /** Read the first page of subscription deliveries for the run with the server defaults. */
+    public SignalDeliveryPage getLiveRunDeliveries(String runId) {
+        return getLiveRunDeliveries(runId, null, null, null);
+    }
+
+    /**
+     * Read one page of subscription deliveries for the run.
+     *
+     * @param runId canonical live run id
+     * @param status comma-separated delivery statuses, or null for all
+     * @param cursor opaque continuation from the previous page, or null
+     * @param limit page size, or null for the server default
+     * @return the page and its continuation link when present
+     * @throws QTSError when the API rejects the request
+     */
+    public SignalDeliveryPage getLiveRunDeliveries(String runId, String status, String cursor, Integer limit) {
+        Objects.requireNonNull(runId, "runId");
+        return withRefreshOn401(() -> callDataset(
+                () -> liveExecutionApi.listLiveRunDeliveries(runId, status, cursor, limit), "getLiveRunDeliveries"));
+    }
+
+    /** Continue a page of deliveries using its server-provided link. */
+    public Optional<SignalDeliveryPage> getNextLiveRunDeliveries(String runId, SignalDeliveryPage page) {
+        Objects.requireNonNull(page, "page");
+        return LivePageLinks.continuation(page.getLinks())
+                .map(query -> getLiveRunDeliveries(runId, query.get("status"), query.get("cursor"), parseInteger(query.get("limit"))));
+    }
+
+    /** Read the first page of instruments the run reads or has read with the server defaults. */
+    public LiveInstrumentPage getLiveRunInstruments(String runId) {
+        return getLiveRunInstruments(runId, null, null);
+    }
+
+    /**
+     * Read one page of instruments the run reads or has read.
+     *
+     * @param runId canonical live run id
+     * @param cursor opaque continuation from the previous page, or null
+     * @param limit page size, or null for the server default
+     * @return the page and its continuation link when present
+     * @throws QTSError when the API rejects the request
+     */
+    public LiveInstrumentPage getLiveRunInstruments(String runId, String cursor, Integer limit) {
+        Objects.requireNonNull(runId, "runId");
+        return withRefreshOn401(() -> callDataset(
+                () -> liveExecutionApi.listLiveRunInstruments(runId, cursor, limit), "getLiveRunInstruments"));
+    }
+
+    /** Continue a page of instruments using its server-provided link. */
+    public Optional<LiveInstrumentPage> getNextLiveRunInstruments(String runId, LiveInstrumentPage page) {
+        Objects.requireNonNull(page, "page");
+        return LivePageLinks.continuation(page.getLinks())
+                .map(query -> getLiveRunInstruments(runId, query.get("cursor"), parseInteger(query.get("limit"))));
+    }
+
+    /** Read the first page of closed paper trades, newest first with the server defaults. */
+    public LiveTradePage getLiveRunTrades(String runId) {
+        return getLiveRunTrades(runId, null, null, null, null);
+    }
+
+    /**
+     * Read one page of closed paper trades, newest first.
+     *
+     * @param runId canonical live run id
+     * @param instrument comma-separated instrument symbols, or null
+     * @param instrumentId comma-separated instrument ids, or null
+     * @param cursor opaque continuation from the previous page, or null
+     * @param limit page size, or null for the server default
+     * @return the page and its continuation link when present
+     * @throws QTSError when the API rejects the request
+     */
+    public LiveTradePage getLiveRunTrades(String runId, String instrument, String instrumentId, String cursor, Integer limit) {
+        Objects.requireNonNull(runId, "runId");
+        return withRefreshOn401(() -> callDataset(
+                () -> liveExecutionApi.listLiveRunTrades(runId, instrument, instrumentId, cursor, limit), "getLiveRunTrades"));
+    }
+
+    /** Continue a page of trades using its server-provided link. */
+    public Optional<LiveTradePage> getNextLiveRunTrades(String runId, LiveTradePage page) {
+        Objects.requireNonNull(page, "page");
+        return LivePageLinks.continuation(page.getLinks())
+                .map(query -> getLiveRunTrades(runId, query.get("instrument"), query.get("instrumentId"), query.get("cursor"), parseInteger(query.get("limit"))));
     }
 
     /** Replace a run's secret plain-stream URL. Treat the returned URL as a credential. */
@@ -1124,27 +1242,29 @@ public final class AuthenticatedClient {
         return getLiveSignals(runId, new LiveSignalsQuery(sinceMs, instrument, null, cursor, limit));
     }
 
-    /** Read one oldest-first page of retained signals using typed query options. */
+    /** Read one page of retained signals in the requested order using typed query options. */
     public LiveSignalPage getLiveSignals(String runId, LiveSignalsQuery query) {
         Objects.requireNonNull(runId, "runId");
         Objects.requireNonNull(query, "query");
-        return withRefreshOn401(() -> callDataset(() -> liveExecutionApi.getLiveRunSignals(
-                runId, query.sinceMs(), query.instrument(), query.type(), query.cursor(), query.limit()),
-                "getLiveSignals"));
+        return withRefreshOn401(() -> {
+            try {
+                return liveExecutionApi.getLiveRunSignals(runId, query.sinceMs(), query.instrument(),
+                        query.type(), query.instrumentId(), query.kind(), query.order(),
+                        query.cursor(), query.limit());
+            } catch (ApiException e) {
+                if (e.getCode() == 410) throw new QTSLiveSignalCursorExpiredError(e);
+                throw new QTSError("getLiveSignals call failed: " + describe(e), e);
+            }
+        });
     }
 
     /** Read the next page using its server-provided continuation link. */
     public Optional<LiveSignalPage> getNextLiveSignals(String runId, LiveSignalPage page) {
         Objects.requireNonNull(page, "page");
-        String href = page.getLinks() == null || page.getLinks().getNext() == null
-                ? null : page.getLinks().getNext().getHref();
-        if (href == null) return Optional.empty();
-        var parameters = LivePageLinks.queryParameters(href);
-        String cursor = parameters.get("cursor");
-        if (cursor == null) throw new IllegalArgumentException("Live signal continuation link has no cursor");
-        return Optional.of(getLiveSignals(runId, new LiveSignalsQuery(
-                parseLong(parameters.get("sinceMs")), parameters.get("instrument"), parameters.get("type"),
-                cursor, parseInteger(parameters.get("limit")))));
+        return LivePageLinks.continuation(page.getLinks()).map(parameters -> getLiveSignals(runId,
+                new LiveSignalsQuery(parseLong(parameters.get("sinceMs")), parameters.get("instrument"),
+                        parameters.get("type"), parameters.get("cursor"), parseInteger(parameters.get("limit")),
+                        parameters.get("instrumentId"), parameters.get("kind"), parameters.get("order"))));
     }
 
     private static Long parseLong(String value) { return value == null ? null : Long.valueOf(value); }

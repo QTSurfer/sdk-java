@@ -208,3 +208,8 @@ capped, signalled by `getHeatmapsTruncated()`.
 All SDK failures extend `QTSError` and asynchronous workflows expose them as the cause of a
 `CompletionException`. Notable subclasses are `QTSStrategyCompileError`, `QTSPreparationError`,
 `QTSExecutionError`, `QTSTimeoutError`, `QTSCanceledError`, and `QTSDownloadError`.
+
+A strategy can end its own backtest or one sweep trial by detaching its source. That is a successful
+completion with results for the data processed up to the detach. Use the job status to decide when
+a workflow has finished. The processed count can be smaller than the planned size. Detaching does
+not close positions or cancel commands.

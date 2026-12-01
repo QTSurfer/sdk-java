@@ -1,6 +1,6 @@
 # API coverage
 
-OpenAPI **0.128.70** and AsyncAPI **0.4.0**. This table maps every REST operation to its generated
+OpenAPI **0.128.81** and AsyncAPI **0.4.0**. This table maps every REST operation to its generated
 client and SDK entry point. Workflow stages have no standalone high-level method: the SDK owns
 their temporary identifiers, polling and cancellation. The generated client remains available
 when an application needs those lower-level calls directly.
@@ -55,13 +55,16 @@ when an application needs those lower-level calls directly.
 | `stopLive` | `LiveExecutionApi.stopLive` | stopLive(strategyId) requests a stop; inspect actual state afterward | [live](live.md) |
 | `listLive` | `LiveExecutionApi.listLive` | listLive(cursor, limit) lists owned runs | [live](live.md) |
 | `listPublicLive` | `LiveExecutionApi.listPublicLive` | listPublicLive(cursor, limit) browses public running entries | [live](live.md) |
-| `getLiveRun` | `LiveExecutionApi.getLiveRun` | getLiveRun(runId) reads an owned run by canonical id | [live](live.md) |
+| `getLiveRun` | `LiveExecutionApi.getLiveRun` | getLiveRun(runId) reads an owned run; getLiveRun(runId, etag) supports conditional polling | [live](live.md) |
 | `updateLive` | `LiveExecutionApi.updateLive` | updateLive changes visibility and metadata | [live](live.md) |
 | `updateLiveParams` | `LiveExecutionApi.updateLiveParams` | updateLiveParams; fluent UpdateLiveParamsRequestBuilder or generated request | [live](live.md) |
 | `sendLiveCommand` | `LiveExecutionApi.sendLiveCommand` | sendLiveCommand; fluent LiveCommandRequestBuilder or generated request | [live](live.md) |
 | `rotateLiveStream` | `LiveExecutionApi.rotateLiveStream` | rotateLiveStream replaces the secret stream URL | [live](live.md) |
 | `revokeLiveStream` | `LiveExecutionApi.revokeLiveStream` | revokeLiveStream permanently disables the URL for that run | [live](live.md) |
-| `getLiveRunSignals` | `LiveExecutionApi.getLiveRunSignals` | getLiveSignals; getNextLiveSignals preserves pagination filters | [live](live.md) |
+| `getLiveRunSignals` | `LiveExecutionApi.getLiveRunSignals` | getLiveSignals supports direction and filters; getNextLiveSignals preserves pagination filters | [live](live.md) |
+| `listLiveRunDeliveries` | `LiveExecutionApi.listLiveRunDeliveries` | getLiveRunDeliveries; getNextLiveRunDeliveries follows continuation | [live](live.md) |
+| `listLiveRunInstruments` | `LiveExecutionApi.listLiveRunInstruments` | getLiveRunInstruments; getNextLiveRunInstruments follows continuation | [live](live.md) |
+| `listLiveRunTrades` | `LiveExecutionApi.listLiveRunTrades` | getLiveRunTrades; getNextLiveRunTrades follows continuation | [live](live.md) |
 | `getLiveRunPaper` | `LiveExecutionApi.getLiveRunPaper` | getLiveRunPaper; paper simulation must have been enabled at start | [live](live.md) |
 | `getLiveRunPaperEquity` | `LiveExecutionApi.getLiveRunPaperEquity` | getLiveRunPaperEquity; getNextLiveRunPaperEquity follows continuation | [live](live.md) |
 | `mintLiveConnectionToken` | `LiveExecutionApi.mintLiveConnectionToken` | Internal to connectLive, including renewal; no standalone token-management API | [live](live.md) |

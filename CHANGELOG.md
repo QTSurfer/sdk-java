@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.42.0] — 2026-12-01
+
+### Added ✨
+
+- Read live-run deliveries, instruments and closed paper trades with server-provided pagination.
+- Read a run conditionally using its ETag. The conditional overload returns an unchanged snapshot
+  on HTTP 304. The existing unconditional method still returns the run detail.
+- Read live signals newest first, filter by instrument ID and kind, and recover expired cursors
+  using the typed error's earliest retained timestamp when available.
+
+### Changed 🔄
+
+- Adopt OpenAPI 0.128.81. Account and strategy reads expose collection plan limits, declared
+  property types and built-in markers, and live-run models include attachment transitions, notice
+  data and instrument names.
+
 ## [0.41.0] — 2026-11-25
 
 ### Added ✨

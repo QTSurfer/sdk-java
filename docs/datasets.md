@@ -219,3 +219,7 @@ ResultMap result = qts.executeBacktest(request).join();
 
 The same dataset fields are available on `SweepRequest`. The normal backtest and sweep workflows
 prepare the requested window before they execute.
+
+When the plan's collection quota is reached, creation returns non-retryable `429 PLAN_LIMIT`.
+Read `getAccount().getMaxCollections()` for the cap. A separate platform-wide cap uses
+`COLLECTIONS_LIMIT`. Existing collections can still be changed or deleted.

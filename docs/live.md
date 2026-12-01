@@ -30,7 +30,7 @@ incompatible with the current engine. `QTSError` exposes the status and server m
 message to distinguish the cases. For an incompatible compiled strategy, register its source again
 and retry with the new strategy id. An active-run conflict requires resolving the existing run first.
 
-Build `StartLiveRequest` with the live-run name, optional description, visibility, sources, parameter map, and relay choice. `strategyId` identifies the compiled strategy. Sources and parameters use the generated API models so their exact fields stay aligned with the OpenAPI contract. A run may start with no sources and wait in `WAITING`, or with several sources on the same market feed. On a CEX `LiveSourceRequest`, `instruments` may be omitted: the platform then uses the instruments declared by the compiled QTScript strategy, or all instruments in the selected exchange/segment if that strategy declares none. An explicit non-empty list still selects the requested instruments; an empty or explicit `null` list is rejected. Each DEX source is one pool address; sources on one run must use the same chain and protocol.
+Build `StartLiveRequest` with the live-run name, optional description, visibility, sources, parameter map, and relay choice. `strategyId` identifies the compiled strategy. Sources and parameters use the generated API models so their exact fields stay aligned with the OpenAPI contract. A run starts with one source or waits for its first attachment in `WAITING`. Add further sources on the same market feed after it starts. On a CEX `LiveSourceRequest`, `instruments` may be omitted: the platform then uses the instruments declared by the compiled QTScript strategy, or all instruments in the selected exchange/segment if that strategy declares none. An explicit non-empty list still selects the requested instruments; an empty or explicit `null` list is rejected. Each DEX source is one pool address; sources on one run must use the same chain and protocol.
 
 ```java
 import com.qtsurfer.api.client.model.LiveSourceRequest;
@@ -74,9 +74,11 @@ System.out.println(accepted.getAttachmentId() + " " + accepted.getState()
 ```
 
 The `202` response means the request was accepted, not that the source is already attached. Read
-`getLiveRun(runId).getAttachments()` and wait for `ATTACHED`; `REFUSED` is terminal. A source that
-duplicates a pair already read by the strategy is refused with `REFUSED`, including in the
-strategy's `onDetach` callback when a newly added source is removed for that reason.
+`getLiveRun(runId).getAttachments()` and wait for `ATTACHED` or a terminal outcome. A DEX
+attachment that the platform cannot follow ends `DETACHED` with `REFUSED` or `CAPACITY`.
+A second pool for a pair already read by the strategy ends with `SAME_PAIR`, and the strategy's
+`onDetach` receives `REFUSED`. Poll the attachment rather than inferring its outcome from the
+run state.
 
 Use `detachLiveSource(runId, attachmentId)` to remove a source. Its accepted response is usually
 `DETACHING`; inspect the same attachment until it is `DETACHED`. Detaching the last source moves the
@@ -119,9 +121,10 @@ LiveRunWithStream poolRun = qts.startLive(klineStrategyId,
 
 DEX delivers one candle per second, including flat candles during seconds without trades. Warmup
 can only replay data the platform received; a pool nobody else follows may have no older data.
-An invalid pool for its chain/protocol or unavailable pool-following capacity ends the run `FAILED`
-within seconds with `desired=STOPPED`, freeing its active slot. Read `reason` for the explanation;
-do not parse its human-readable sentences. Other failures may leave `desired=RUNNING` until stopped.
+A run started with an invalid pool or unavailable pool-following capacity ends `FAILED`. If
+the run instead started in `WAITING`, refusal of a later pool attachment leaves the run waiting.
+A DEX source that stops delivering can detach with reason `NO_DATA`, releasing its place in the
+plan. Read the attachment's reason for the outcome.
 
 For an additional DEX source on the same chain and protocol, omit `warmFrom` or set it to
 zero. `resolveInstrument(true)` resolves the pair at the first candle. Set it to `false` to use
@@ -385,33 +388,57 @@ A REST or WebSocket parameter update on a `WAITING` run stores the values for it
 and returns a null `getEffectiveAtMs()`. Use the parameter version and check for a timestamp
 before doing time arithmetic.
 
-## Retained signal history
+## Conditional detail and run pages
 
-`getLiveSignals(runId, query)` returns one oldest-first `LiveSignalPage`. Build filters with
-`LiveSignalsQuery`; all fields are optional and omitted values use API defaults.
-
-- `sinceMs` is an epoch-millisecond lower bound; omit it to start at the oldest retained signal.
-- `instrument` accepts one instrument, a wildcard, or a comma-separated list.
-- `cursor` continues the response next link and takes precedence over `sinceMs`.
-- `limit` bounds the number of returned signals.
-- `type` filters signal kind, including `paper` when the run was started with `paper.output = MIX`.
+`getLiveRun(runId)` always requests the full detail. Use the overload to save a response body
+when you poll for changes. Preserve the HTTP ETag verbatim, including its quoting.
 
 ```java
-LiveSignalsQuery query = LiveSignalsQuery.builder()
-        .sinceMs(startedAtMs)
-        .instrument("ETH/USDT")
-        .type("paper")
-        .limit(100)
-        .build();
-LiveSignalPage page = qts.getLiveSignals(run.getRunId(), query);
-page.getSignals().forEach(signal -> System.out.println(signal.getSignalId()));
-Long oldestAvailable = page.getAvailableSinceMs();
-
-qts.getNextLiveSignals(run.getRunId(), page)
-        .ifPresent(nextPage -> nextPage.getSignals().forEach(System.out::println));
+var first = qts.getLiveRun(runId, null);
+var current = qts.getLiveRun(runId, first.etag());
+var run = current.notModified() ? first.run() : current.run();
 ```
 
-Deduplicate by `signalId` when combining this history with real-time delivery. `getNextLiveSignals`
-follows the HAL link and retains its `sinceMs`, instrument, type, and limit filters. A cursor can
-expire as retention advances; restart without it. The replacement page reports `availableSinceMs`,
-the earliest point that remains readable.
+Attachment details include notice data when a subscription notice created the attachment and the
+sequence of state transitions. Owned run summaries can include names by instrument.
+
+```java
+var deliveries = qts.getLiveRunDeliveries(runId, "ATTACHED", null, 20);
+var instruments = qts.getLiveRunInstruments(runId);
+var trades = qts.getLiveRunTrades(runId, null, poolId, null, 20);
+qts.getNextLiveRunTrades(runId, trades)
+        .ifPresent(page -> page.getTrades().forEach(System.out::println));
+```
+
+The one-argument forms read the first page with API defaults. Deliveries accept comma-separated
+statuses (default page size 20, maximum 100). Instruments show active sources first (default 50,
+maximum 200). Trades are newest first (default 20, maximum 500). Filter trades by symbols or by IDs,
+and pass null for both to read all. Each `getNextLiveRun…` method reads the next advertised page and
+returns an empty optional when the API supplies no continuation.
+
+## Retained signal history
+
+`getLiveSignals(runId, query)` returns one `LiveSignalPage`. Retained history works with relay off.
+All fields in `LiveSignalsQuery` are optional.
+
+- `sinceMs` is an inclusive epoch-millisecond lower bound. A cursor takes precedence.
+- `instrument` accepts a symbol, a wildcard, or comma-separated symbols. Use `instrumentId`
+  for exact comma-separated pool or instrument IDs instead.
+- `type` filters signal types, and `kind` filters exact signal kinds.
+- `order` is `asc` by default. Choose `desc` for newest-first results without waiting.
+- `limit` defaults to 20 and can be up to 500. A short or empty page may still have a continuation.
+
+```java
+var query = LiveSignalsQuery.builder().instrumentId(poolId).kind("BUY").order("desc").limit(100).build();
+var page = qts.getLiveSignals(runId, query);
+page.getSignals().forEach(signal -> System.out.println(signal.getSignalId()));
+qts.getNextLiveSignals(runId, page)
+        .ifPresent(next -> next.getSignals().forEach(System.out::println));
+```
+
+Use the continuation even when the page is empty. A running run with nothing to show may briefly
+hold an ascending request. Pause between empty polling reads. `getAvailableSinceMs()` is null
+when no signal has been retained. When a cursor expires, catch
+`QTSLiveSignalCursorExpiredError`, clear the cursor, and resume with the returned
+`getAvailableSinceMs()` when present. Deduplicate by `signalId` when combining this history
+with real-time delivery.

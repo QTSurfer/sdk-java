@@ -72,3 +72,8 @@ The strategy list and state expose `getName()` when the source declares a name a
 for Java or QTScript. Use those to label entries without reading each source.
 
 The handle returned by compile also provides name() and language() when the response includes them.
+
+The strategy state from `getStrategy()` and successful `validateStrategy()` can include the
+latest compilation's declared properties. Each property can report its scalar type and whether
+it is built in. Older compilations can omit the list or either field. Register the source again
+to refresh metadata. Built-in properties are valid sweep axes.
