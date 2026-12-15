@@ -119,6 +119,12 @@ import java.util.function.Supplier;
  * {@link TokenStore}), and transparently re-exchanges the API key for a
  * fresh JWT when a call returns 401.
  *
+ * <p>A session can instead take its tokens from a caller-supplied
+ * {@link TokenSource} — see {@link #withTokenSource(TokenSource, AuthOptions)}.
+ * Everything below applies to both kinds of session; wherever it says the
+ * session "re-exchanges" or "mints" a token, a token-source session calls its
+ * source instead.
+ *
  * <p>Exposes the same workflow surface as {@code QTSurfer}: {@code compile},
  * {@code validateStrategy}, {@code strategyState}, {@code listStrategies},
  * {@code deleteStrategy}, {@code getStrategyCode}, dataset management, {@code backtest},
@@ -154,7 +160,7 @@ public final class AuthenticatedClient {
     private static final Duration REFRESH_SKEW = Duration.ofSeconds(30);
 
     private final AuthOptions options;
-    private final AuthApi authApi;
+    private final TokenMinter minter;
     private final BacktestWorkflow backtestWorkflow;
     private final SweepWorkflow sweepWorkflow;
     private final ExchangeBinaryDownloads downloads;
@@ -176,7 +182,7 @@ public final class AuthenticatedClient {
 
     AuthenticatedClient(
             AuthOptions options,
-            AuthApi authApi,
+            TokenMinter minter,
             BacktestWorkflow backtestWorkflow,
             SweepWorkflow sweepWorkflow,
             ExchangeBinaryDownloads downloads,
@@ -186,7 +192,7 @@ public final class AuthenticatedClient {
             AccountApi accountApi,
             LiveExecutionApi liveExecutionApi) {
         this.options = options;
-        this.authApi = authApi;
+        this.minter = minter;
         this.backtestWorkflow = backtestWorkflow;
         this.sweepWorkflow = sweepWorkflow;
         this.downloads = downloads;
@@ -204,20 +210,18 @@ public final class AuthenticatedClient {
     public AuthTokenResponse token() { return cached.get(); }
 
     /**
-     * Force a fresh JWT exchange via {@code POST /v1/auth/token}. Bypasses
-     * the cache; the returned token is also written to the configured
-     * {@link TokenStore}.
+     * Force a fresh JWT exchange via {@code POST /v1/auth/token} — or, for a
+     * session created with {@link #withTokenSource(TokenSource, AuthOptions)},
+     * a fresh call to its {@link TokenSource}. Bypasses the cache; the
+     * returned token is also written to the configured {@link TokenStore}.
+     *
+     * <p>Synchronized: concurrent refreshes run one after another, never
+     * overlapping.
+     *
+     * @throws QTSAuthError if no token could be obtained
      */
     public synchronized AuthTokenResponse refresh() {
-        AuthTokenResponse fresh;
-        try {
-            fresh = authApi.authenticate();
-        } catch (ApiException e) {
-            throw new QTSAuthError("authenticate() failed: HTTP " + e.getCode(), e);
-        }
-        if (fresh == null) {
-            throw new QTSAuthError("authenticate() returned an empty response");
-        }
+        AuthTokenResponse fresh = minter.mint();
         cached.set(fresh);
         expiresAt.set(computeExpiry(fresh));
         mirror();
@@ -1604,7 +1608,15 @@ public final class AuthenticatedClient {
         // ApiClient for the mint call — interceptor pins X-API-Key.
         ApiClient mintClient = buildApiClient(o, b -> b.header("X-API-Key", resolved));
         AuthApi mintApi = new AuthApi(mintClient);
+        return open(o, apiKeyMinter(mintApi));
+    }
 
+    /**
+     * Wire the workflow surface around {@code minter} and perform the initial
+     * mint. Shared by every factory; the only thing that differs between them
+     * is how a token is obtained.
+     */
+    private static AuthenticatedClient open(AuthOptions o, TokenMinter minter) {
         // Container ref shared between the request interceptor and the
         // session itself, so refresh() swapping the cached token is visible
         // to subsequent api-client calls without rebuilding the client.
@@ -1629,7 +1641,7 @@ public final class AuthenticatedClient {
         LiveExecutionApi liveExecutionApi = new LiveExecutionApi(apiClient);
 
         AuthenticatedClient session = new AuthenticatedClient(
-                o, mintApi, workflow, sweeps, downloads, exchangeApi, strategyApi, datasetApi,
+                o, minter, workflow, sweeps, downloads, exchangeApi, strategyApi, datasetApi,
                 accountApi, liveExecutionApi);
         // Keep `shared` mirrored to the session's cache via a bridge thread-safely.
         session.linkBearerRef(shared);
@@ -1651,6 +1663,92 @@ public final class AuthenticatedClient {
      */
     public static AuthenticatedClient authenticate() {
         return authenticate(null, AuthOptions.defaults());
+    }
+
+    /**
+     * Open a session whose tokens come from {@code source} instead of an API
+     * key.
+     *
+     * <p>Everything else is the same as for {@link #authenticate(String, AuthOptions)}:
+     * the token is fetched once here, so the session is usable on return;
+     * it is fetched again shortly before the previous token's {@code expires_in}
+     * elapses and after a {@code 401}, with the original call retried once; the
+     * token is mirrored to {@code opts.store()}; and every workflow method
+     * behaves identically. No API key is read or sent and the token endpoint is
+     * never called.
+     *
+     * <p>If {@code opts.store()} already holds a token, the session starts from
+     * that one and does not call the source until it needs a new token, exactly
+     * as an API-key session does. The default in-memory store starts empty.
+     *
+     * <p>The source is called from {@link #refresh()}, which is synchronized,
+     * but possibly from different threads over the session's life; see
+     * {@link TokenSource} for what that asks of an implementation.
+     *
+     * @param source where fresh tokens come from; must not be {@code null}
+     * @param opts   session configuration; {@code null} means {@link AuthOptions#defaults()}
+     * @return a session holding a token from {@code source}
+     * @throws NullPointerException if {@code source} is {@code null}
+     * @throws QTSAuthError if the initial fetch fails, returns nothing, or
+     *         returns a token without an {@code access_token}; the source's own
+     *         exception, if any, is the cause
+     */
+    public static AuthenticatedClient withTokenSource(TokenSource source, AuthOptions opts) {
+        Objects.requireNonNull(source, "source");
+        AuthOptions o = opts != null ? opts : AuthOptions.defaults();
+        return open(o, tokenSourceMinter(source));
+    }
+
+    /** Equivalent to {@link #withTokenSource(TokenSource, AuthOptions)} with {@link AuthOptions#defaults()}. */
+    public static AuthenticatedClient withTokenSource(TokenSource source) {
+        return withTokenSource(source, AuthOptions.defaults());
+    }
+
+    /** How this session obtains a fresh token. Throws {@link QTSAuthError} on any failure. */
+    @FunctionalInterface
+    interface TokenMinter {
+        AuthTokenResponse mint();
+    }
+
+    /** The API-key exchange: {@code POST /v1/auth/token} with the key pinned by the mint client. */
+    private static TokenMinter apiKeyMinter(AuthApi mintApi) {
+        return () -> {
+            AuthTokenResponse fresh;
+            try {
+                fresh = mintApi.authenticate();
+            } catch (ApiException e) {
+                throw new QTSAuthError("authenticate() failed: HTTP " + e.getCode(), e);
+            }
+            if (fresh == null) {
+                throw new QTSAuthError("authenticate() returned an empty response");
+            }
+            return fresh;
+        };
+    }
+
+    /** A caller-supplied {@link TokenSource}; every failure surfaces as {@link QTSAuthError}. */
+    private static TokenMinter tokenSourceMinter(TokenSource source) {
+        return () -> {
+            AuthTokenResponse fresh;
+            try {
+                fresh = source.fetch();
+            } catch (QTSAuthError e) {
+                throw e;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new QTSAuthError("token source interrupted", e);
+            } catch (Exception e) {
+                throw new QTSAuthError("token source failed: " + e.getClass().getSimpleName(), e);
+            }
+            if (fresh == null) {
+                throw new QTSAuthError("token source returned an empty response");
+            }
+            String accessToken = fresh.getAccessToken();
+            if (accessToken == null || accessToken.isBlank()) {
+                throw new QTSAuthError("token source returned a token without an access_token");
+            }
+            return fresh;
+        };
     }
 
     /**

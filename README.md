@@ -77,6 +77,34 @@ ResultMap result = qts.executeBacktest(BacktestRequest.builder()
 System.out.println("PnL: " + result.getPnlTotal());
 ```
 
+### Supplying tokens yourself
+
+If your service already obtains QTSurfer access tokens by other means, implement `TokenSource`
+instead of handing the SDK an API key. The session calls it when it is created, shortly before a
+token's `expires_in` elapses, and once after a `401`; everything else behaves as in an API-key
+session. No API key is read or sent.
+
+```java
+import com.qtsurfer.api.client.model.AuthTokenResponse;
+import com.qtsurfer.api.sdk.QTSurfer;
+import com.qtsurfer.api.sdk.auth.AuthenticatedClient;
+import com.qtsurfer.api.sdk.auth.TokenSource;
+
+TokenSource source = () -> {
+    AuthTokenResponse token = new AuthTokenResponse();
+    token.setAccessToken(myIdentityService.currentAccessToken(userId)); // your own lookup
+    token.setTokenType(AuthTokenResponse.TokenTypeEnum.BEARER);
+    token.setExpiresIn(900); // seconds until it expires; one hour is assumed when omitted
+    return token;
+};
+
+AuthenticatedClient qts = QTSurfer.withTokenSource(source);
+```
+
+A source may throw; the failure surfaces as `QTSAuthError` with your exception as the cause. The
+source can be called from any thread, one call at a time per session. See
+[docs/auth.md](docs/auth.md#supplying-your-own-tokens).
+
 ## Guides
 
 The README is an entry point; the source documentation follows the API's functional sections.

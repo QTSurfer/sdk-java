@@ -19,7 +19,7 @@ public interface TokenStore {
     /** Return the persisted token, or {@code null} if none. */
     AuthTokenResponse load();
 
-    /** Persist the token returned by {@code POST /v1/auth/token}. */
+    /** Persist the token the session just obtained (API-key exchange or {@link TokenSource}). */
     void save(AuthTokenResponse token);
 
     /** Drop any persisted token. */

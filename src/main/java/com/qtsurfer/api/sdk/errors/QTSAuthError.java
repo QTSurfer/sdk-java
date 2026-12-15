@@ -13,6 +13,11 @@ import java.util.Optional;
  * no API key was supplied (neither argument nor {@code QTSURFER_APIKEY}
  * environment variable), or the API key exchange returned 401 / a non-success
  * status from {@code POST /v1/auth/token}.
+ *
+ * <p>A session created from a caller-supplied
+ * {@link com.qtsurfer.api.sdk.auth.TokenSource} raises it too when the source
+ * throws, returns nothing, or returns a token without an {@code access_token};
+ * the source's own exception is the {@linkplain #getCause() cause}.
  */
 public class QTSAuthError extends QTSError {
 

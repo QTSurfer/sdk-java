@@ -9,7 +9,7 @@ when an application needs those lower-level calls directly.
 
 | Operation ID | Generated client | SDK entry point or deliberate boundary | Guide |
 | --- | --- | --- | --- |
-| `authenticate` | `AuthApi.authenticate` | QTSurfer.authenticate; AuthenticatedClient.refresh; token exposes optional API-key `key_exp` | [auth](auth.md) |
+| `authenticate` | `AuthApi.authenticate` | QTSurfer.authenticate; AuthenticatedClient.refresh (API-key sessions; token-source sessions call the `TokenSource` instead); token exposes optional API-key `key_exp` | [auth](auth.md) |
 | `getAccount` | `AccountApi.getAccount` | getAccount; includes scopes, import-range limits, and optional `apiKeyExpiresAt` | [account](account.md) |
 | `getAccountUsage` | `AccountApi.getAccountUsage` | getAccountUsage | [account](account.md) |
 | `listExchanges` | `ExchangeApi.listExchanges` | getExchanges; venueType, segments and liveSegments | [market_data](market_data.md) |
@@ -91,7 +91,7 @@ when an application needs those lower-level calls directly.
 | `stopFeedingSignalSubscriptionRun` | `SignalChannelsApi.stopFeedingSignalSubscriptionRun` | Generated client | [signal channels](signal_channels.md) |
 | `updateSignalChannel` | `SignalChannelsApi.updateSignalChannel` | Generated client | [signal channels](signal_channels.md) |
 
-Both `QTSurfer` and API-key-backed `AuthenticatedClient` expose catalogue, dataset, account and live
+Both `QTSurfer` and `AuthenticatedClient` (API-key or token-source backed) expose catalogue, dataset, account and live
 methods. `AuthenticatedClient` also handles JWT renewal. Binary downloads use the manual
 `ExchangeBinaryDownloads.getTickersHour` / `getKlinesHour` streaming adapter because the generated
 native HTTP methods do not preserve binary response bodies. Metadata overloads preserve units and

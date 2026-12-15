@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.43.0] — 2026-12-15
+
+### Added ✨
+
+- Open an authenticated session from tokens you supply yourself with
+  `QTSurfer.withTokenSource(TokenSource)` (or `AuthenticatedClient.withTokenSource`), for services
+  that already obtain QTSurfer access tokens by other means. Proactive refresh, the single retry
+  after a `401`, token-store mirroring, and every workflow method work as for an API-key session.
+  No API key is read or sent. A failing source raises `QTSAuthError` with the original exception as
+  its cause.
+
 ## [0.42.0] — 2026-12-01
 
 ### Added ✨

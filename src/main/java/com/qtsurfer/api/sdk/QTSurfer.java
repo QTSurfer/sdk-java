@@ -63,6 +63,7 @@ import com.qtsurfer.api.client.model.ResultMap;
 import com.qtsurfer.api.client.model.StrategyState;
 import com.qtsurfer.api.sdk.auth.AuthOptions;
 import com.qtsurfer.api.sdk.auth.AuthenticatedClient;
+import com.qtsurfer.api.sdk.auth.TokenSource;
 import com.qtsurfer.api.sdk.errors.QTSDownloadError;
 import com.qtsurfer.api.sdk.errors.QTSError;
 import com.qtsurfer.api.sdk.errors.QTSLiveSignalCursorExpiredError;
@@ -1088,6 +1089,25 @@ public final class QTSurfer {
     /** Overload that reads the API key from {@code QTSURFER_APIKEY}. */
     public static AuthenticatedClient authenticate() {
         return AuthenticatedClient.authenticate();
+    }
+
+    /**
+     * Open an {@link AuthenticatedClient} whose tokens come from a
+     * caller-supplied {@link TokenSource} instead of an API-key exchange.
+     * Refresh, retry on {@code 401} and token-store mirroring work as for
+     * {@link #authenticate(String, AuthOptions)}; see
+     * {@link AuthenticatedClient#withTokenSource(TokenSource, AuthOptions)}.
+     *
+     * @throws com.qtsurfer.api.sdk.errors.QTSAuthError when the source cannot
+     *         supply the initial token.
+     */
+    public static AuthenticatedClient withTokenSource(TokenSource source, AuthOptions options) {
+        return AuthenticatedClient.withTokenSource(source, options);
+    }
+
+    /** Overload using {@link AuthOptions#defaults()}. */
+    public static AuthenticatedClient withTokenSource(TokenSource source) {
+        return AuthenticatedClient.withTokenSource(source);
     }
 
     /** Start building a {@link QTSurfer} client via the fluent {@link Builder}. */

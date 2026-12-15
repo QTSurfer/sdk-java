@@ -27,15 +27,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Unit tests for the apikey -> JWT auth helper. All HTTP traffic is served
- * by a local {@link HttpServer} on a free port — no live network calls.
+ * Unit tests for the apikey -> JWT auth helper and for sessions whose tokens come
+ * from a caller-supplied {@link TokenSource}. All HTTP traffic is served by a local
+ * {@link HttpServer} on a free port — no live network calls.
  */
 class AuthenticatedClientTest {
 
@@ -602,5 +605,273 @@ class AuthenticatedClientTest {
         session.clear();
         assertNull(session.token());
         assertNull(stored.get());
+    }
+
+    // ---- Token-source sessions ----
+
+    /** Hands out the given tokens in order (the last one repeats) and counts calls. */
+    private static final class QueueSource implements TokenSource {
+        private final List<AuthTokenResponse> tokens;
+        final AtomicInteger calls = new AtomicInteger();
+
+        QueueSource(AuthTokenResponse... tokens) {
+            this.tokens = List.of(tokens);
+        }
+
+        @Override
+        public AuthTokenResponse fetch() {
+            int idx = calls.getAndIncrement();
+            return tokens.get(Math.min(idx, tokens.size() - 1));
+        }
+    }
+
+    private static AuthTokenResponse sourceToken(String access, Integer expiresIn) {
+        AuthTokenResponse t = new AuthTokenResponse();
+        t.setAccessToken(access);
+        t.setTokenType(AuthTokenResponse.TokenTypeEnum.BEARER);
+        t.setExpiresIn(expiresIn);
+        return t;
+    }
+
+    /** A token-source session never touches the token endpoint and never sends an API key. */
+    private void assertNoApiKeyExchange() {
+        assertEquals(0, tokenCalls.get());
+        assertTrue(requests.stream().noneMatch(r -> r.path().endsWith("/auth/token")));
+        assertTrue(requests.stream().allMatch(r -> r.apikey() == null));
+    }
+
+    @Test
+    void tokenSourceTokenIsUsedAsBearerAndNoApiKeyIsSent() {
+        QueueSource source = new QueueSource(sourceToken("jwt-src", 3600));
+
+        AuthenticatedClient session = QTSurfer.withTokenSource(source, opts());
+
+        // The initial fetch happens at construction and sends nothing.
+        assertEquals("jwt-src", session.token().getAccessToken());
+        assertEquals(1, source.calls.get());
+        assertTrue(requests.isEmpty());
+
+        session.instruments("binance");
+
+        RequestRecord call = requests.stream()
+                .filter(r -> r.path().endsWith("/instruments"))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("Bearer jwt-src", call.authorization());
+        assertNoApiKeyExchange();
+        // A fresh token is not fetched again.
+        assertEquals(1, source.calls.get());
+    }
+
+    @Test
+    void tokenSourceTokenWithoutExpiresInIsAssumedToLastAnHour() {
+        QueueSource source = new QueueSource(sourceToken("jwt-src", null));
+
+        AuthenticatedClient session = AuthenticatedClient.withTokenSource(source, opts());
+        session.instruments("binance");
+        session.instruments("binance");
+
+        assertEquals(1, source.calls.get());
+        assertNoApiKeyExchange();
+    }
+
+    @Test
+    void tokenSourceProactiveRefreshNearExpiryCallsTheSourceAgain() {
+        // expires_in (5s) is inside the refresh skew, so the first token is already due.
+        QueueSource source = new QueueSource(sourceToken("jwt-1", 5), sourceToken("jwt-2", 3600));
+
+        AuthenticatedClient session = QTSurfer.withTokenSource(source, opts());
+        assertEquals("jwt-1", session.token().getAccessToken());
+
+        assertEquals(1, session.instruments("binance").size());
+
+        assertEquals(2, source.calls.get());
+        assertEquals("jwt-2", session.token().getAccessToken());
+        RequestRecord call = requests.stream()
+                .filter(r -> r.path().endsWith("/instruments"))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("Bearer jwt-2", call.authorization());
+        assertNoApiKeyExchange();
+    }
+
+    @Test
+    void tokenSource401CallsTheSourceOnceAndRetriesOnce() throws IOException {
+        QueueSource source = new QueueSource(sourceToken("jwt-1", 3600), sourceToken("jwt-2", 3600));
+        tickerStatuses.add(401);
+        tickerStatuses.add(200);
+
+        AuthenticatedClient session = QTSurfer.withTokenSource(source, opts());
+        try (InputStream in = session.tickers("binance", "BTC", "USDT", "2026-01-15T10")) {
+            assertEquals("LASTRA-OK", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+
+        // Initial fetch + exactly one more for the 401; original call + exactly one retry.
+        assertEquals(2, source.calls.get());
+        assertEquals(2, tickerCalls.get());
+        List<RequestRecord> tickerRequests = requests.stream()
+                .filter(r -> r.path().contains("/tickers/"))
+                .toList();
+        assertEquals("Bearer jwt-1", tickerRequests.get(0).authorization());
+        assertEquals("Bearer jwt-2", tickerRequests.get(1).authorization());
+        assertEquals("jwt-2", session.token().getAccessToken());
+        assertNoApiKeyExchange();
+    }
+
+    @Test
+    void tokenSourceSecond401IsSurfacedAfterASingleRetry() {
+        QueueSource source = new QueueSource(sourceToken("jwt-1", 3600), sourceToken("jwt-2", 3600));
+        tickerStatuses.add(401);
+        tickerStatuses.add(401);
+
+        AuthenticatedClient session = QTSurfer.withTokenSource(source, opts());
+        assertThrows(QTSDownloadError.class,
+                () -> session.tickers("binance", "BTC", "USDT", "2026-01-15T10"));
+
+        assertEquals(2, source.calls.get());
+        assertEquals(2, tickerCalls.get());
+        assertNoApiKeyExchange();
+    }
+
+    @Test
+    void tokenSourceCompileParticipatesInRefreshOn401() {
+        QueueSource source = new QueueSource(sourceToken("jwt-1", 3600), sourceToken("jwt-2", 3600));
+        compileStatuses.add(401);
+        compileStatuses.add(200);
+
+        AuthenticatedClient session = QTSurfer.withTokenSource(source, opts());
+        assertEquals("s1", session.compile("public class S {}").join().id());
+
+        assertEquals(2, source.calls.get());
+        assertEquals(2, compileCalls.get());
+        RequestRecord retried = requests.stream()
+                .filter(r -> r.path().endsWith("/strategy"))
+                .reduce((a, b) -> b)
+                .orElseThrow();
+        assertEquals("Bearer jwt-2", retried.authorization());
+        assertNoApiKeyExchange();
+    }
+
+    @Test
+    void tokenSourceFailingAtCreationSurfacesAsQtsAuthError() {
+        IOException boom = new IOException("boom");
+        TokenSource failing = () -> { throw boom; };
+
+        QTSAuthError ex = assertThrows(QTSAuthError.class, () -> QTSurfer.withTokenSource(failing, opts()));
+
+        assertSame(boom, ex.getCause());
+        assertTrue(ex.getMessage().contains("token source"));
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test
+    void tokenSourceFailingOnRefreshSurfacesAsQtsAuthErrorAndDoesNotRetry() {
+        IllegalStateException boom = new IllegalStateException("no token for you");
+        AtomicInteger calls = new AtomicInteger();
+        TokenSource source = () -> {
+            if (calls.getAndIncrement() == 0) return sourceToken("jwt-1", 3600);
+            throw boom;
+        };
+        tickerStatuses.add(401);
+        tickerStatuses.add(200);
+
+        AuthenticatedClient session = QTSurfer.withTokenSource(source, opts());
+        QTSAuthError ex = assertThrows(QTSAuthError.class,
+                () -> session.tickers("binance", "BTC", "USDT", "2026-01-15T10"));
+
+        assertSame(boom, ex.getCause());
+        assertEquals(2, calls.get());
+        // The original call was the only one: there was no token to retry with.
+        assertEquals(1, tickerCalls.get());
+        assertNoApiKeyExchange();
+    }
+
+    @Test
+    void tokenSourceQtsAuthErrorPassesThroughUnchanged() {
+        QTSAuthError own = new QTSAuthError("upstream said no");
+        TokenSource failing = () -> { throw own; };
+
+        QTSAuthError ex = assertThrows(QTSAuthError.class, () -> QTSurfer.withTokenSource(failing, opts()));
+
+        assertSame(own, ex);
+    }
+
+    @Test
+    void tokenSourceInterruptedKeepsTheInterruptFlag() {
+        TokenSource interrupted = () -> { throw new InterruptedException("stop"); };
+        try {
+            QTSAuthError ex = assertThrows(QTSAuthError.class,
+                    () -> QTSurfer.withTokenSource(interrupted, opts()));
+            assertInstanceOf(InterruptedException.class, ex.getCause());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void tokenSourceWithoutAUsableTokenIsRejected() {
+        assertThrows(QTSAuthError.class, () -> QTSurfer.withTokenSource(() -> null, opts()));
+        assertThrows(QTSAuthError.class,
+                () -> QTSurfer.withTokenSource(() -> sourceToken(null, 3600), opts()));
+        assertThrows(QTSAuthError.class,
+                () -> QTSurfer.withTokenSource(() -> sourceToken("  ", 3600), opts()));
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test
+    void tokenSourceTokensAreMirroredToTheStoreOnEveryFetch() {
+        QueueSource source = new QueueSource(sourceToken("jwt-1", 3600), sourceToken("jwt-2", 3600));
+        AtomicReference<AuthTokenResponse> stored = new AtomicReference<>();
+        AtomicInteger saves = new AtomicInteger();
+        TokenStore store = new TokenStore() {
+            @Override public AuthTokenResponse load() { return null; }
+            @Override public void save(AuthTokenResponse t) { stored.set(t); saves.incrementAndGet(); }
+            @Override public void clear() { stored.set(null); }
+        };
+
+        AuthenticatedClient session = QTSurfer.withTokenSource(source,
+                AuthOptions.builder().baseUrl(baseUrl).store(store).build());
+        assertEquals(1, saves.get());
+        assertEquals("jwt-1", stored.get().getAccessToken());
+
+        session.refresh();
+        assertEquals(2, saves.get());
+        assertEquals("jwt-2", stored.get().getAccessToken());
+
+        session.clear();
+        assertNull(session.token());
+        assertNull(stored.get());
+    }
+
+    @Test
+    void tokenSourceIsNotCalledWhileTheStoreStillHoldsAToken() {
+        AuthTokenResponse persisted = sourceToken("jwt-persisted", 3600);
+        TokenStore store = new TokenStore() {
+            @Override public AuthTokenResponse load() { return persisted; }
+            @Override public void save(AuthTokenResponse t) {}
+            @Override public void clear() {}
+        };
+        QueueSource source = new QueueSource(sourceToken("jwt-from-source", 3600));
+
+        AuthenticatedClient session = QTSurfer.withTokenSource(source,
+                AuthOptions.builder().baseUrl(baseUrl).store(store).build());
+
+        assertEquals("jwt-persisted", session.token().getAccessToken());
+        assertEquals(0, source.calls.get());
+        assertNoApiKeyExchange();
+    }
+
+    @Test
+    void withTokenSourceRequiresASourceAndDefaultsTheOptions() {
+        assertThrows(NullPointerException.class, () -> QTSurfer.withTokenSource(null, opts()));
+
+        // Creating the session sends nothing, so default options need no network here.
+        AuthenticatedClient viaNullOptions =
+                AuthenticatedClient.withTokenSource(() -> sourceToken("jwt-src", 3600), null);
+        assertEquals(AuthOptions.DEFAULT_BASE_URL, viaNullOptions.options().baseUrl());
+        AuthenticatedClient viaOverload = QTSurfer.withTokenSource(() -> sourceToken("jwt-src", 3600));
+        assertEquals(AuthOptions.DEFAULT_BASE_URL, viaOverload.options().baseUrl());
+        assertFalse(viaOverload.token().getAccessToken().isBlank());
     }
 }
