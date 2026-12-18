@@ -1,5 +1,21 @@
 package com.qtsurfer.api.sdk.auth;
 
+import com.qtsurfer.api.client.model.ExchangeListingPage;
+import com.qtsurfer.api.client.model.GetLiveRunPaperEquity200Response;
+import com.qtsurfer.api.client.model.LiveAttachmentSignals;
+import com.qtsurfer.api.client.model.LivePaperAccountList;
+import com.qtsurfer.api.client.model.LivePaperCurvesAcrossRuns;
+import com.qtsurfer.api.client.model.LivePaperEquityCurves;
+import com.qtsurfer.api.client.model.LivePaperInstrumentList;
+import com.qtsurfer.api.client.model.LivePaperPnl;
+import com.qtsurfer.api.client.model.LivePaperRunsSummary;
+import com.qtsurfer.api.client.model.LivePaperSummary;
+import com.qtsurfer.api.sdk.internal.PaperReads;
+import com.qtsurfer.api.sdk.MarketListingsQuery;
+import com.qtsurfer.api.sdk.PaperCurvesQuery;
+import com.qtsurfer.api.sdk.PaperInstrumentsQuery;
+import com.qtsurfer.api.sdk.PaperRunsQuery;
+import com.qtsurfer.api.sdk.PaperSnapshot;
 import com.qtsurfer.api.client.api.AccountApi;
 import com.qtsurfer.api.client.api.AuthApi;
 import com.qtsurfer.api.client.api.BacktestingApi;
@@ -986,19 +1002,113 @@ public final class AuthenticatedClient {
 
     /** Read simulated accounts, open positions, and KPIs for a paper-enabled run. */
     public LivePaper getLiveRunPaper(String runId) {
-        Objects.requireNonNull(runId, "runId");
-        return withRefreshOn401(() -> callDataset(
-                () -> liveExecutionApi.getLiveRunPaper(runId), "getLiveRunPaper"));
+        return getLiveRunPaper(runId, null).data();
     }
 
     /** Read one page of a run's paper-equity history. */
     public LivePaperEquityCurve getLiveRunPaperEquity(String runId, LivePaperEquityQuery query) {
+        return getLiveRunPaperEquity(runId, query, null).data();
+    }
+
+    /** Get a run's paper snapshot, using the previous ETag when available. */
+    public PaperSnapshot<LivePaper> getLiveRunPaper(String runId, String ifNoneMatch) {
         Objects.requireNonNull(runId, "runId");
-        Objects.requireNonNull(query, "query");
-        return withRefreshOn401(() -> callDataset(() -> liveExecutionApi.getLiveRunPaperEquity(
-                runId, query.currency(), query.instrument(), value(query.measure()), query.sinceMs(),
-                query.outMode(), query.resample(), query.differential(), query.limit(), query.cursor()),
-                "getLiveRunPaperEquity"));
+        return withRefreshOn401(() -> PaperReads.read("getLiveRunPaper", ifNoneMatch,
+                () -> liveExecutionApi.getLiveRunPaperWithHttpInfo(runId, ifNoneMatch)));
+    }
+
+    /** Read one equity curve, using the previous ETag when available. */
+    public PaperSnapshot<LivePaperEquityCurve> getLiveRunPaperEquity(String runId, LivePaperEquityQuery query, String ifNoneMatch) {
+        Objects.requireNonNull(runId, "runId");
+        return withRefreshOn401(() -> PaperReads.read("getLiveRunPaperEquity", ifNoneMatch,
+                () -> liveExecutionApi.getLiveRunPaperEquityWithHttpInfo(
+                        runId, ifNoneMatch, query.currency(), null, query.instrument(), value(query.measure()),
+                        query.sinceMs(), query.outMode(), query.resample(), query.differential(), query.limit(), query.cursor()), GetLiveRunPaperEquity200Response::getLivePaperEquityCurve));
+    }
+
+    /** Read all requested instrument curves in one response. */
+    public PaperSnapshot<LivePaperEquityCurves> getLiveRunPaperEquityCurves(String runId, List<String> instruments, String ifNoneMatch) {
+        return getLiveRunPaperEquityCurves(runId, instruments, LivePaperEquityQuery.builder().build(), ifNoneMatch);
+    }
+
+    /** Read several curves with one common measure and shape. Paging and a single instrument do not apply. */
+    public PaperSnapshot<LivePaperEquityCurves> getLiveRunPaperEquityCurves(
+            String runId, List<String> instruments, LivePaperEquityQuery query, String ifNoneMatch) {
+        Objects.requireNonNull(runId, "runId");
+        if (query.instrument() != null || query.limit() != null || query.cursor() != null) {
+            throw new IllegalArgumentException("Multi-instrument curves do not accept instrument, limit, or cursor");
+        }
+        if (instruments.isEmpty()) throw new IllegalArgumentException("instruments must not be empty");
+        return withRefreshOn401(() -> PaperReads.read("getLiveRunPaperEquityCurves", ifNoneMatch,
+                () -> liveExecutionApi.getLiveRunPaperEquityWithHttpInfo(
+                        runId, ifNoneMatch, query.currency(), String.join(",", instruments), null, value(query.measure()),
+                        query.sinceMs(), query.outMode(), query.resample(), query.differential(), null, null), GetLiveRunPaperEquity200Response::getLivePaperEquityCurves));
+    }
+
+    /** Read paper totals in their respective quote currencies. */
+    public PaperSnapshot<LivePaperSummary> getLiveRunPaperSummary(String runId, String windows, String ifNoneMatch) {
+        Objects.requireNonNull(runId, "runId");
+        return withRefreshOn401(() -> PaperReads.read("getLiveRunPaperSummary", ifNoneMatch,
+                () -> liveExecutionApi.getLiveRunPaperSummaryWithHttpInfo(runId, ifNoneMatch, windows)));
+    }
+
+    /** Read a page of a run's paper instruments. */
+    public PaperSnapshot<LivePaperInstrumentList> getLiveRunPaperInstruments(String runId, PaperInstrumentsQuery query, String ifNoneMatch) {
+        Objects.requireNonNull(runId, "runId");
+        return withRefreshOn401(() -> PaperReads.read("getLiveRunPaperInstruments", ifNoneMatch,
+                () -> liveExecutionApi.getLiveRunPaperInstrumentsWithHttpInfo(
+                        runId, ifNoneMatch, query.sort(), query.order(), query.currency(), query.instrument(),
+                        query.open(), query.minTrades(), query.windows(), query.limit(), query.cursor())));
+    }
+
+    /** Read realized PnL and trading outcomes by interval. */
+    public PaperSnapshot<LivePaperPnl> getLiveRunPaperPnl(String runId, String interval, Long sinceMs, Long untilMs, String currency,
+            String instrument, String ifNoneMatch) {
+        Objects.requireNonNull(runId, "runId");
+        return withRefreshOn401(() -> PaperReads.read("getLiveRunPaperPnl", ifNoneMatch,
+                () -> liveExecutionApi.getLiveRunPaperPnlWithHttpInfo(runId, ifNoneMatch, interval, sinceMs, untilMs, currency, instrument)));
+    }
+
+    /** Read paper totals across runs by run, strategy, or instrument. */
+    public PaperSnapshot<LivePaperRunsSummary> getLivePaperRunsSummary(String groupBy, PaperRunsQuery query, String ifNoneMatch) {
+        return withRefreshOn401(() -> PaperReads.read("getLivePaperRunsSummary", ifNoneMatch,
+                () -> liveExecutionApi.getLivePaperRunsSummaryWithHttpInfo(
+                        ifNoneMatch, groupBy, query.runId(), query.strategyId(), query.state(),
+                        query.sinceMs(), query.currency(), query.limit(), query.cursor())));
+    }
+
+    /** Read a page of paper accounts across owned runs. */
+    public PaperSnapshot<LivePaperAccountList> getLivePaperAccounts(PaperRunsQuery query, String ifNoneMatch) {
+        return withRefreshOn401(() -> PaperReads.read("getLivePaperAccounts", ifNoneMatch,
+                () -> liveExecutionApi.getLivePaperAccountsWithHttpInfo(
+                        ifNoneMatch, query.runId(), query.strategyId(), query.state(), query.sinceMs(),
+                        query.currency(), query.limit(), query.cursor())));
+    }
+
+    /** Read aggregate paper curves or a page of per-account curves. */
+    public PaperSnapshot<LivePaperCurvesAcrossRuns> getLivePaperCurvesAcrossRuns(PaperCurvesQuery query, String ifNoneMatch) {
+        PaperRunsQuery runs = query.runs();
+        return withRefreshOn401(() -> PaperReads.read("getLivePaperCurvesAcrossRuns", ifNoneMatch,
+                () -> liveExecutionApi.getLivePaperCurvesAcrossRunsWithHttpInfo(
+                        ifNoneMatch, query.groupBy(), runs.runId(), runs.strategyId(), runs.state(), runs.sinceMs(),
+                        runs.currency(), query.interval(), query.fromMs(), query.untilMs(), query.points(),
+                        runs.limit(), runs.cursor())));
+    }
+
+    /** Read the recorded signal files for a live attachment. */
+    public LiveAttachmentSignals getLiveAttachmentSignals(String runId, String attachmentId) {
+        return withRefreshOn401(() -> callDataset(() -> liveExecutionApi.getLiveAttachmentSignals(runId, attachmentId), "getLiveAttachmentSignals"));
+    }
+
+    /** Remove recorded signal files for a live attachment. */
+    public LiveAttachmentSignals deleteLiveAttachmentSignals(String runId, String attachmentId) {
+        return withRefreshOn401(() -> callDataset(() -> liveExecutionApi.deleteLiveAttachmentSignals(runId, attachmentId), "deleteLiveAttachmentSignals"));
+    }
+
+    /** Read a page of listing events subject to the account's plan delay. */
+    public ExchangeListingPage getExchangeListings(String exchangeId, MarketListingsQuery query) {
+        return withRefreshOn401(() -> callDataset(() -> exchangeApi.listExchangeListings(exchangeId, query.segment(), query.kind(),
+                    query.symbol(), query.sinceMs(), query.cursor(), query.limit()), "getExchangeListings"));
     }
 
     /** Continue a paper-equity page while preserving its filters. */

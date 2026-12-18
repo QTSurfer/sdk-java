@@ -194,7 +194,9 @@ public final class BacktestWorkflow {
             BacktestRequest req, Strategy strategy, String prepareJobId) {
         ExecuteBacktestRequest body = new ExecuteBacktestRequest()
                 .prepareJobId(prepareJobId)
-                .strategyId(strategy.id());
+                .strategyId(strategy.id())
+                .offset(req.offset())
+                .attachDelay(req.attachDelay());
         if (req.storeSignals() != null) {
             body.storeSignals(req.storeSignals());
         }

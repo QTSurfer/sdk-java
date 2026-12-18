@@ -62,6 +62,8 @@ import java.util.Objects;
  *                         {@link DataSourceType#KLINE} (candles); {@code null} means
  *                         {@code TICKER}. A strategy that reads candles needs {@code KLINE}, and over a
  *                         user dataset that dataset's version must hold candles
+ * @param offset optional duration from the first data point or ISO-8601 date-time
+ * @param attachDelay optional duration added to the offset; defaults to zero
  */
 public record BacktestRequest(
         String strategy,
@@ -75,8 +77,19 @@ public record BacktestRequest(
         EquityCurveOptions equityCurve,
         SweepBaseConfig baseConfig,
         Map<String, Object> params,
-        DataSourceType type
+        DataSourceType type,
+        String offset,
+        String attachDelay
 ) {
+    /** Build the original single-instrument request with the default attachment time. */
+    public BacktestRequest(String strategy, String exchangeId, String instrument, String from, String to,
+                           Boolean storeSignals, String datasetId, String datasetVersionId,
+                           EquityCurveOptions equityCurve, SweepBaseConfig baseConfig,
+                           Map<String, Object> params, DataSourceType type) {
+        this(strategy, exchangeId, instrument, from, to, storeSignals, datasetId, datasetVersionId,
+                equityCurve, baseConfig, params, type, null, null);
+    }
+
     /** Compatibility constructor for callers that predate {@code type}: a ticker run. */
     public BacktestRequest(String strategy, String exchangeId, String instrument, String from, String to,
                            Boolean storeSignals, String datasetId, String datasetVersionId,
@@ -142,6 +155,8 @@ public record BacktestRequest(
         private SweepBaseConfig baseConfig;
         private final Map<String, Object> params = new LinkedHashMap<>();
         private DataSourceType type;
+        private String offset;
+        private String attachDelay;
 
         public Builder strategy(String strategy) { this.strategy = strategy; return this; }
         public Builder exchangeId(String exchangeId) { this.exchangeId = exchangeId; return this; }
@@ -178,10 +193,16 @@ public record BacktestRequest(
             return this;
         }
 
+        /** Attach at a duration from the first data point or at an ISO-8601 date-time. */
+        public Builder offset(String offset) { this.offset = offset; return this; }
+
+        /** Add a duration to the chosen attachment time; the server defaults to zero. */
+        public Builder attachDelay(String attachDelay) { this.attachDelay = attachDelay; return this; }
+
         public BacktestRequest build() {
             return new BacktestRequest(
                     strategy, exchangeId, instrument, from, to, storeSignals, datasetId, datasetVersionId,
-                    equityCurve, baseConfig, params, type);
+                    equityCurve, baseConfig, params, type, offset, attachDelay);
         }
     }
 }

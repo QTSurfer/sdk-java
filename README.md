@@ -112,14 +112,14 @@ The README is an entry point; the source documentation follows the API's functio
 | API section | SDK guide |
 | --- | --- |
 | Authentication | [docs/auth.md](docs/auth.md) |
-| Exchanges, instruments, and downloads | [docs/market_data.md](docs/market_data.md) |
-| Backtests, parameter sweeps, and equity curves | [docs/backtesting.md](docs/backtesting.md) |
+| Exchanges, instrument listings, and downloads | [docs/market_data.md](docs/market_data.md) |
+| Backtests, parameter sweeps, late attachment, and equity curves | [docs/backtesting.md](docs/backtesting.md) |
 | Equity-curve format and transforms | [API guide](https://www.qtsurfer.com/docs/developers/api/equity_curves) |
 | Strategies and validation | [docs/strategy.md](docs/strategy.md) |
 | Writing Java strategy source | [API guide](https://www.qtsurfer.com/docs/strategies/java/strategy_coding) |
 | Dataset uploads and external imports | [docs/datasets.md](docs/datasets.md) |
 | Account limits and storage usage | [docs/account.md](docs/account.md) |
-| Live execution, conditional reads, retained signals, and paper-run data | [docs/live.md](docs/live.md) |
+| Live execution, run-change notifications, retained signals, and paper snapshots | [docs/live.md](docs/live.md) |
 | Complete operation mapping | [docs/api-coverage.md](docs/api-coverage.md) |
 
 ## Development

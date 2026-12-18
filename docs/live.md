@@ -442,3 +442,49 @@ when no signal has been retained. When a cursor expires, catch
 `QTSLiveSignalCursorExpiredError`, clear the cursor, and resume with the returned
 `getAvailableSinceMs()` when present. Deduplicate by `signalId` when combining this history
 with real-time delivery.
+
+## Run change notifications
+
+Supply `onRunChange` to subscribe to the owner-only `run:<runId>` channel on the signal socket.
+A change names the resources to refresh and carries no snapshot. Read the run for `run` and
+`attachments`, and page its deliveries for `deliveries`. Additional change names can be ignored.
+After every successful subscription, including reconnection, refresh through REST because
+notifications have no history and may be missed. Dispatch blocking reads to your own executor.
+
+```java
+try (var connection = qts.connectLive(runId, LiveConnectionOptions.builder(signal -> {})
+        .onRunChange(change -> executor.execute(() -> {
+            if (change.changed().contains("deliveries")) qts.getLiveRunDeliveries(runId);
+            if (change.changed().contains("run") || change.changed().contains("attachments")) {
+                qts.getLiveRun(runId);
+            }
+        }))
+        .onRunSubscribed(() -> executor.execute(() -> {
+            qts.getLiveRun(runId);
+            qts.getLiveRunDeliveries(runId);
+        }))
+        .build()).join()) {
+    // Keep the connection open while the application follows the run.
+}
+```
+
+## Paper snapshots and attachment recordings
+
+Conditional paper methods return a `PaperSnapshot`. Send its ETag on your next read and reuse
+the cached data when `notModified()` is true. Paper totals are separated by quote currency.
+
+```java
+var summary = qts.getLiveRunPaperSummary(runId, "24h,7d", null);
+var refreshed = qts.getLiveRunPaperSummary(runId, "24h,7d", summary.etag());
+var data = refreshed.notModified() ? summary.data() : refreshed.data();
+var curves = qts.getLiveRunPaperEquityCurves(runId, List.of("BTC/USDT", "ETH/USDT"), null);
+```
+
+Use `getLiveRunPaperInstruments` for sorted instrument metrics and `getLiveRunPaperPnl` for
+interval outcomes. Across runs, use `getLivePaperRunsSummary`, `getLivePaperAccounts`, and
+`getLivePaperCurvesAcrossRuns`. Pass null for defaults, and use `PaperSnapshot.nextCursor` and
+the query's `withCursor` to continue a paged response.
+
+Use `getLiveAttachmentSignals` for both Lastra downloads of an attachment from a waiting run
+started with signal recording. Retained recordings consume storage. `deleteLiveAttachmentSignals`
+removes their files when you no longer need them.

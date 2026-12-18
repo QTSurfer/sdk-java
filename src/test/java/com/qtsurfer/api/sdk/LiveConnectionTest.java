@@ -22,6 +22,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletionException;
@@ -153,6 +154,28 @@ class LiveConnectionTest {
             assertEquals("run-1", rpcBody.get().path("runId").asText());
         }
         assertEquals(1, tokenRequests.get());
+    }
+
+    @Test
+    void receivesRunChangesAndSignalsOnTheSameConnection() throws Exception {
+        BlockingQueue<LiveRunChange> changes = new LinkedBlockingQueue<>();
+        BlockingQueue<Boolean> subscribed = new LinkedBlockingQueue<>();
+        LiveConnectionOptions options = LiveConnectionOptions.builder(signals::add)
+                .url(websocket.url("/connection/websocket").toString().replaceFirst("^http", "ws"))
+                .connectTimeout(Duration.ofSeconds(4))
+                .onRunChange(changes::add)
+                .onRunSubscribed(() -> subscribed.add(true))
+                .onError(errors::add)
+                .build();
+        try (LiveConnection connection = client().connectLive("run-1", options).get(5, TimeUnit.SECONDS)) {
+            assertEquals(Boolean.TRUE, subscribed.poll(5, TimeUnit.SECONDS));
+            LiveRunChange change = changes.poll(5, TimeUnit.SECONDS);
+            assertNotNull(change);
+            assertEquals(List.of("attachments", "future"), change.changed());
+            assertEquals("run-1", change.runId());
+            assertNotNull(signals.poll(5, TimeUnit.SECONDS));
+            assertEquals(1, socketConnections.get());
+        }
     }
 
     @Test
@@ -296,6 +319,14 @@ class LiveConnectionTest {
             } else {
                 send(socket, Protocol.Reply.newBuilder().setId(command.getId())
                         .setSubscribe(Protocol.SubscribeResult.newBuilder()).build());
+                if (channel.get().equals("run:run-1")) {
+                    send(socket, Protocol.Reply.newBuilder().setPush(Protocol.Push.newBuilder()
+                            .setChannel("run:run-1")
+                            .setPub(Protocol.Publication.newBuilder().setData(ByteString.copyFromUtf8(
+                                    "{\"v\":1,\"runId\":\"run-1\",\"changed\":[\"attachments\",\"future\"],\"atMs\":123}"))))
+                            .build());
+                    return;
+                }
                 byte[] signal = ("{\"v\":1,\"signalId\":\"signal-1\",\"runId\":\"run-1\","
                         + "\"stage\":\"live\",\"type\":\"info\",\"eventTsMs\":123,"
                         + "\"emittedAtMs\":124,\"digest\":\"hash\"}")

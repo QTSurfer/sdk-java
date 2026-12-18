@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.44.0] — 2026-12-18
+
+### Added ✨
+
+- Read an exchange's listing events with `getExchangeListings` and continue with the same
+  filters and the server's cursor.
+- Read conditional paper snapshots, PnL windows and intervals, multi-instrument curves, and
+  totals, accounts or curves across owned runs. Read or delete stored recordings with
+  `getLiveAttachmentSignals` and `deleteLiveAttachmentSignals`.
+- Use `connectLive` to subscribe to owner-only run change events alongside signals. Read the
+  current REST state after initial subscription and each reconnection.
+- Set an attach offset and delay on backtests and sweeps, run a grid at several offsets, or
+  read one selected offset with `Sweep.getResults` and `Sweep.getSensitivity`. Configure the sweep's execution
+  emulator and inspect the resulting trade-outcome metrics.
+
+### Changed 🔄
+
+- Adopt OpenAPI 0.128.99 and the run notification channel in AsyncAPI 0.5.0.
+
 ## [0.43.0] — 2026-12-15
 
 ### Added ✨

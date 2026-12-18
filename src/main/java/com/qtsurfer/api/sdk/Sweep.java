@@ -54,8 +54,15 @@ public final class Sweep {
     private final Flow.Publisher<SweepProgressEvent> progress;
     private final AtomicReference<State> state;
     private final Runnable cancelHook;
-    private final BiFunction<SweepOrder, SweepRanking, ExecuteSweepResult> resultsReader;
-    private final Function<SweepObjective, SweepSensitivity> sensitivityReader;
+    private final ResultsReader resultsReader;
+    private final BiFunction<SweepObjective, String, SweepSensitivity> sensitivityReader;
+
+    /** Internal reader for one leaderboard view. */
+    @FunctionalInterface
+    public interface ResultsReader {
+        /** Read the leaderboard using the supplied options and optional offset. */
+        ExecuteSweepResult read(SweepOrder order, SweepRanking ranking, String offset);
+    }
 
     /**
      * Internal constructor used by the SDK workflow; not part of the public contract.
@@ -80,6 +87,22 @@ public final class Sweep {
             Runnable cancelHook,
             BiFunction<SweepOrder, SweepRanking, ExecuteSweepResult> resultsReader,
             Function<SweepObjective, SweepSensitivity> sensitivityReader) {
+        this(accepted, requestId, strategyId, result, progress, state, cancelHook,
+                (order, ranking, offset) -> resultsReader.apply(order, ranking),
+                (objective, offset) -> sensitivityReader.apply(objective));
+    }
+
+    /** Internal constructor that also reads individual attachment offsets. */
+    public Sweep(
+            ExecuteSweepAccepted accepted,
+            String requestId,
+            String strategyId,
+            CompletableFuture<ExecuteSweepResult> result,
+            Flow.Publisher<SweepProgressEvent> progress,
+            AtomicReference<State> state,
+            Runnable cancelHook,
+            ResultsReader resultsReader,
+            BiFunction<SweepObjective, String, SweepSensitivity> sensitivityReader) {
         this.accepted = Objects.requireNonNull(accepted, "accepted");
         this.requestId = Objects.requireNonNull(requestId, "requestId");
         this.strategyId = Objects.requireNonNull(strategyId, "strategyId");
@@ -318,7 +341,20 @@ public final class Sweep {
      * @throws QTSError on HTTP 4xx/5xx or transport failure
      */
     public ExecuteSweepResult getResults(SweepOrder order, SweepRanking ranking) {
-        return resultsReader.apply(order, ranking);
+        return getResults(order, ranking, null);
+    }
+
+    /**
+     * Read a leaderboard view for a single attachment offset.
+     * With no offset the server ranks multi-offset vectors on their worst outcome.
+     *
+     * @param order leaderboard order, or null for the server default
+     * @param ranking ranking mode, or null for the server default
+     * @param offset an offset from the submitted sweep, or null for the overall view
+     * @return the selected leaderboard and its view
+     */
+    public ExecuteSweepResult getResults(SweepOrder order, SweepRanking ranking, String offset) {
+        return resultsReader.read(order, ranking, offset);
     }
 
     /** @deprecated Use {@link #getResults(SweepOrder)}. */
@@ -406,7 +442,18 @@ public final class Sweep {
      * @see SweepMarginal
      */
     public SweepSensitivity getSensitivity(SweepObjective objective) {
-        return sensitivityReader.apply(objective);
+        return getSensitivity(objective, null);
+    }
+
+    /**
+     * Read sensitivity for one attachment offset, or aggregate each vector at its worst offset.
+     *
+     * @param objective objective to analyze, or null for the submitted objective
+     * @param offset an offset from the submitted sweep, or null for the overall view
+     * @return sensitivity for the selected view
+     */
+    public SweepSensitivity getSensitivity(SweepObjective objective, String offset) {
+        return sensitivityReader.apply(objective, offset);
     }
 
     /** @deprecated Use {@link #getSensitivity()}. */

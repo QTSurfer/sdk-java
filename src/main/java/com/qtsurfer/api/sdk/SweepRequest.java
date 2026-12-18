@@ -3,8 +3,10 @@ package com.qtsurfer.api.sdk;
 import com.qtsurfer.api.client.model.ExecuteSweepAccepted;
 import com.qtsurfer.api.client.model.DataSourceType;
 import com.qtsurfer.api.client.model.EquityCurveRequest;
+import com.qtsurfer.api.client.model.SweepBaseConfig;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -70,6 +72,10 @@ import java.util.Objects;
  *                         {@code null} keeps the platform default
  * @param type             the kind of data the strategy reads, {@link DataSourceType#TICKER} (trades) or
  *                         {@link DataSourceType#KLINE} (candles); {@code null} means {@code TICKER}
+ * @param baseConfig optional execution configuration, including the emulator
+ * @param offset single attachment offset as a duration or ISO-8601 date-time
+ * @param offsets two to sixteen attachment offsets of the same kind; incompatible with offset and walk-forward
+ * @param attachDelay duration added to every attachment offset; defaults to zero
  */
 public record SweepRequest(
         String strategy,
@@ -87,8 +93,23 @@ public record SweepRequest(
         String datasetVersionId,
         EquityCurveRequest equityCurve,
         Boolean storeSignals,
-        DataSourceType type
+        DataSourceType type,
+        SweepBaseConfig baseConfig,
+        String offset,
+        List<String> offsets,
+        String attachDelay
 ) {
+    /** Build the original sweep request with default execution and attachment settings. */
+    public SweepRequest(String strategy, String exchangeId, String instrument, String from, String to,
+                        Map<String, ParamAxis> params, SweepSampler sampler, Integer samples, Long seed,
+                        SweepObjective objective, WalkForwardSpec walkForward, String datasetId,
+                        String datasetVersionId, EquityCurveRequest equityCurve, Boolean storeSignals,
+                        DataSourceType type) {
+        this(strategy, exchangeId, instrument, from, to, params, sampler, samples, seed, objective,
+                walkForward, datasetId, datasetVersionId, equityCurve, storeSignals, type,
+                null, null, null, null);
+    }
+
     /** Compatibility constructor for callers that predate {@code type}: a ticker sweep. */
     public SweepRequest(String strategy, String exchangeId, String instrument, String from, String to,
                         Map<String, ParamAxis> params, SweepSampler sampler, Integer samples, Long seed,
@@ -130,6 +151,15 @@ public record SweepRequest(
             throw new IllegalArgumentException("params must hold at least one axis");
         }
         params = Map.copyOf(params);
+        if (offsets != null) {
+            offsets = List.copyOf(offsets);
+            if (offsets.size() < 2 || offsets.size() > 16) {
+                throw new IllegalArgumentException("offsets must contain 2 to 16 values");
+            }
+            if (offset != null || walkForward != null) {
+                throw new IllegalArgumentException("offsets cannot be combined with offset or walkForward");
+            }
+        }
         type = type == null ? DataSourceType.TICKER : type;
     }
 
@@ -158,6 +188,10 @@ public record SweepRequest(
         private EquityCurveRequest equityCurve;
         private Boolean storeSignals;
         private DataSourceType type;
+        private SweepBaseConfig baseConfig;
+        private String offset;
+        private List<String> offsets;
+        private String attachDelay;
 
         /**
          * @param strategy strategy source code (Java)
@@ -285,6 +319,18 @@ public record SweepRequest(
         /** The kind of data the strategy reads: {@code TICKER} (the default) or {@code KLINE}. */
         public Builder type(DataSourceType type) { this.type = type; return this; }
 
+        /** Select the execution emulator and other base configuration. */
+        public Builder baseConfig(SweepBaseConfig baseConfig) { this.baseConfig = baseConfig; return this; }
+
+        /** Attach at an offset from the first data point or at an ISO-8601 date-time. */
+        public Builder offset(String offset) { this.offset = offset; return this; }
+
+        /** Run every parameter vector at two to sixteen durations or at two to sixteen date-times. */
+        public Builder offsets(List<String> offsets) { this.offsets = List.copyOf(offsets); return this; }
+
+        /** Add a duration to every chosen attachment time; the server defaults to zero. */
+        public Builder attachDelay(String attachDelay) { this.attachDelay = attachDelay; return this; }
+
         /**
          * Build the request.
          *
@@ -294,7 +340,8 @@ public record SweepRequest(
             return new SweepRequest(
                     strategy, exchangeId, instrument, from, to,
                     params, sampler, samples, seed, objective, walkForward,
-                    datasetId, datasetVersionId, equityCurve, storeSignals, type);
+                    datasetId, datasetVersionId, equityCurve, storeSignals, type,
+                    baseConfig, offset, offsets, attachDelay);
         }
     }
 }

@@ -111,3 +111,21 @@ should be treated like an absent reason, with the HTTP status and message availa
 Solana listings use case-sensitive base58 pool addresses and can omit `getFeePercent()`. Use
 `getPools("solana", protocol)` for discovery. Solana live runs use the token mint in the
 `pumpfun` segment. See [live execution](live.md).
+
+## Exchange listing events
+
+Use `getExchangeListings` to read listings, openings, halts, resumptions, and removals.
+
+```java
+var query = new MarketListingsQuery("spot", null, null, null, null, 25);
+var page = qts.getExchangeListings("binance", query);
+var next = query.next(page);
+if (next.isPresent()) {
+    page = qts.getExchangeListings("binance", next.get());
+}
+```
+
+The account plan controls `delaySeconds` and the response's visibility cutoff. Events can be
+backfilled with earlier timestamps. The event origin distinguishes historical candles from detected
+changes. For a historical listing, precision bounds how much later than the first candle's open
+the first trade may have occurred.

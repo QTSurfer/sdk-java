@@ -12,6 +12,7 @@ when an application needs those lower-level calls directly.
 | `authenticate` | `AuthApi.authenticate` | QTSurfer.authenticate; AuthenticatedClient.refresh (API-key sessions; token-source sessions call the `TokenSource` instead); token exposes optional API-key `key_exp` | [auth](auth.md) |
 | `getAccount` | `AccountApi.getAccount` | getAccount; includes scopes, import-range limits, and optional `apiKeyExpiresAt` | [account](account.md) |
 | `getAccountUsage` | `AccountApi.getAccountUsage` | getAccountUsage | [account](account.md) |
+| `listExchangeListings` | `ExchangeApi.listExchangeListings` | `getExchangeListings` | [guide](market_data.md) |
 | `listExchanges` | `ExchangeApi.listExchanges` | getExchanges; venueType, segments and liveSegments | [market_data](market_data.md) |
 | `listInstruments` | `ExchangeApi.listInstruments` | getInstruments(exchangeId) for CEX; getPools(exchangeId) for DEX | [market_data](market_data.md) |
 | `listSegmentInstruments` | `ExchangeApi.listSegmentInstruments` | getInstruments(exchangeId, segment); getPools(exchangeId, protocol) | [market_data](market_data.md) |
@@ -65,6 +66,14 @@ when an application needs those lower-level calls directly.
 | `listLiveRunDeliveries` | `LiveExecutionApi.listLiveRunDeliveries` | getLiveRunDeliveries; getNextLiveRunDeliveries follows continuation | [live](live.md) |
 | `listLiveRunInstruments` | `LiveExecutionApi.listLiveRunInstruments` | getLiveRunInstruments; getNextLiveRunInstruments follows continuation | [live](live.md) |
 | `listLiveRunTrades` | `LiveExecutionApi.listLiveRunTrades` | getLiveRunTrades; getNextLiveRunTrades follows continuation | [live](live.md) |
+| `getLiveAttachmentSignals` | `LiveExecutionApi.getLiveAttachmentSignals` | `getLiveAttachmentSignals` | [guide](live.md) |
+| `deleteLiveAttachmentSignals` | `LiveExecutionApi.deleteLiveAttachmentSignals` | `deleteLiveAttachmentSignals` | [guide](live.md) |
+| `getLivePaperAccounts` | `LiveExecutionApi.getLivePaperAccounts` | `getLivePaperAccounts` | [guide](live.md) |
+| `getLivePaperCurvesAcrossRuns` | `LiveExecutionApi.getLivePaperCurvesAcrossRuns` | `getLivePaperCurvesAcrossRuns` | [guide](live.md) |
+| `getLivePaperRunsSummary` | `LiveExecutionApi.getLivePaperRunsSummary` | `getLivePaperRunsSummary` | [guide](live.md) |
+| `getLiveRunPaperInstruments` | `LiveExecutionApi.getLiveRunPaperInstruments` | `getLiveRunPaperInstruments` | [guide](live.md) |
+| `getLiveRunPaperPnl` | `LiveExecutionApi.getLiveRunPaperPnl` | `getLiveRunPaperPnl` | [guide](live.md) |
+| `getLiveRunPaperSummary` | `LiveExecutionApi.getLiveRunPaperSummary` | `getLiveRunPaperSummary` | [guide](live.md) |
 | `getLiveRunPaper` | `LiveExecutionApi.getLiveRunPaper` | getLiveRunPaper; paper simulation must have been enabled at start | [live](live.md) |
 | `getLiveRunPaperEquity` | `LiveExecutionApi.getLiveRunPaperEquity` | getLiveRunPaperEquity; getNextLiveRunPaperEquity follows continuation | [live](live.md) |
 | `mintLiveConnectionToken` | `LiveExecutionApi.mintLiveConnectionToken` | Internal to connectLive, including renewal; no standalone token-management API | [live](live.md) |
@@ -109,6 +118,7 @@ for transport and protocol management; see the [live guide](live.md) for replay 
 | `history` | `LiveConnection.history` returns recent sandbox signals and an epoch-aware position |
 | `liveParams` | `LiveConnection.updateParams` sends the parameter update command |
 | `refresh` | The connection renews its token through the managed token supplier |
+| `receiveRunChange` | Owner-only `onRunChange`; refresh over REST after every `onRunSubscribed` callback |
 | `receiveSignal` | Typed signal callbacks supplied through `LiveConnectionOptions` |
 | `receiveUnsubscribe` | Subscription rejection reaches `LiveConnectionOptions.onError`; a server-ended subscription is not automatically resumed |
 | `ping` | The Centrifugo transport handles ping/pong automatically |

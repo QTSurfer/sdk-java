@@ -213,3 +213,20 @@ A strategy can end its own backtest or one sweep trial by detaching its source. 
 completion with results for the data processed up to the detach. Use the job status to decide when
 a workflow has finished. The processed count can be smaller than the planned size. Detaching does
 not close positions or cancel commands.
+
+## Attach after the start of prepared data
+
+With `BacktestRequest.Builder.offset("1m")` the strategy starts on the first observation at
+or after one minute from the beginning of prepared data. An ISO-8601 timestamp selects an
+absolute attach time. `attachDelay("5s")` adds a delay to that time. The result reports the
+effective epoch-millisecond `attachedAt` when the strategy attaches. Out-of-range offsets
+are rejected or fail the run when the effective range becomes known.
+
+For a sweep, configure `SweepRequest.Builder.offsets(List.of("1m", "2m"))` to run the same grid
+at 2–16 distinct durations or timestamps. These are mutually exclusive with `offset` and
+`walkForward`. The expanded grid counts every vector at each offset. The default leaderboard
+ranks each vector at its weakest offset. Read one offset through
+`sweep.getResults(null, null, "1m")` or `sweep.getSensitivity(null, "1m")`.
+
+An execution emulator controls simulated fills. Supply it when comparing runs that must
+apply the same fill assumptions and read the actual configuration on the result.

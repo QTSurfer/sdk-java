@@ -150,7 +150,11 @@ public final class SweepWorkflow {
 
         ExecuteSweepRequest body = new ExecuteSweepRequest()
                 .strategyId(strategyId)
-                .sweep(spec);
+                .sweep(spec)
+                .baseConfig(req.baseConfig())
+                .offset(req.offset())
+                .offsets(req.offsets())
+                .attachDelay(req.attachDelay());
 
         WalkForwardSpec wf = req.walkForward();
         if (wf != null) {
@@ -216,9 +220,10 @@ public final class SweepWorkflow {
 
         return new Sweep(
                 accepted, requestId, strategyId, resultFuture, publisher, state, cancelHook,
-                (order, ranking) -> readResults(
-                        req.exchangeId(), req.type(), requestId, sweepId, order, ranking, QTSError::new),
-                objective -> readSensitivity(req.exchangeId(), req.type(), requestId, sweepId, objective));
+                (order, ranking, offset) -> readResults(
+                        req.exchangeId(), req.type(), requestId, sweepId, order, ranking, offset, QTSError::new),
+                (objective, offset) -> readSensitivity(
+                        req.exchangeId(), req.type(), requestId, sweepId, objective, offset));
     }
 
     private ExecuteSweepResult pollSweep(
@@ -232,7 +237,7 @@ public final class SweepWorkflow {
                 BacktestStage.EXECUTING.toString(),
                 opts.pollInterval(), opts.maxPollInterval(), opts.timeout(),
                 () -> readResults(req.exchangeId(), req.type(), requestId, sweepId,
-                        opts.order(), opts.ranking(), QTSExecutionError::new),
+                        opts.order(), opts.ranking(), null, QTSExecutionError::new),
                 SweepWorkflow::stillRunning,
                 r -> progressSink.accept(new SweepProgressEvent(
                         BacktestStage.EXECUTING, percentOf(r), null, r == null ? null : r.getProgress())));
@@ -261,23 +266,24 @@ public final class SweepWorkflow {
      */
     private ExecuteSweepResult readResults(
             String exchangeId, DataSourceType type, String requestId, String sweepId,
-            SweepOrder order, SweepRanking ranking,
+            SweepOrder order, SweepRanking ranking, String offset,
             java.util.function.BiFunction<String, Throwable, ? extends QTSError> errorCtor) {
         return ApiCalls.call(
                 () -> backtestingApi.getSweepResult(
                         exchangeId, type, requestId, sweepId, null,
                         order != null ? order.wire() : null,
-                        ranking != null ? ranking.wire() : null),
+                        ranking != null ? ranking.wire() : null, offset),
                 "Sweep result request failed",
                 errorCtor);
     }
 
     private SweepSensitivity readSensitivity(
-            String exchangeId, DataSourceType type, String requestId, String sweepId, SweepObjective objective) {
+            String exchangeId, DataSourceType type, String requestId, String sweepId,
+            SweepObjective objective, String offset) {
         return ApiCalls.call(
                 () -> backtestingApi.getSweepSensitivity(
                         exchangeId, type, requestId, sweepId,
-                        objective != null ? objective.wire() : null),
+                        objective != null ? objective.wire() : null, offset),
                 "Sweep sensitivity request failed",
                 QTSError::new);
     }

@@ -15,18 +15,28 @@ public final class LiveConnectionOptions {
     private final Duration connectTimeout;
     private final Consumer<LiveSignal> onSignal;
     private final Consumer<Throwable> onError;
+    private final Consumer<LiveRunChange> onRunChange;
+    private final Runnable onRunSubscribed;
 
     private LiveConnectionOptions(Builder builder) {
         url = builder.url;
         connectTimeout = builder.connectTimeout;
         onSignal = builder.onSignal;
         onError = builder.onError;
+        onRunChange = builder.onRunChange;
+        onRunSubscribed = builder.onRunSubscribed;
     }
 
     public URI url() { return url; }
     public Duration connectTimeout() { return connectTimeout; }
     public Consumer<LiveSignal> onSignal() { return onSignal; }
     public Consumer<Throwable> onError() { return onError; }
+
+    /** Return the optional callback for owner-only run changes. */
+    public Consumer<LiveRunChange> onRunChange() { return onRunChange; }
+
+    /** Return the optional callback for the initial and subsequent run subscriptions. */
+    public Runnable onRunSubscribed() { return onRunSubscribed; }
 
     /** Start configuring a subscription; the signal callback is required. */
     public static Builder builder(Consumer<LiveSignal> onSignal) {
@@ -38,6 +48,8 @@ public final class LiveConnectionOptions {
         private Duration connectTimeout = Duration.ofSeconds(20);
         private final Consumer<LiveSignal> onSignal;
         private Consumer<Throwable> onError;
+        private Consumer<LiveRunChange> onRunChange;
+        private Runnable onRunSubscribed;
 
         private Builder(Consumer<LiveSignal> onSignal) {
             this.onSignal = Objects.requireNonNull(onSignal, "onSignal");
@@ -60,6 +72,18 @@ public final class LiveConnectionOptions {
         /** Receive transport, subscription, and signal-decoding errors after connection. */
         public Builder onError(Consumer<Throwable> onError) {
             this.onError = Objects.requireNonNull(onError, "onError");
+            return this;
+        }
+
+        /** Subscribe to owner-only run change notifications in addition to signals. */
+        public Builder onRunChange(Consumer<LiveRunChange> onRunChange) {
+            this.onRunChange = Objects.requireNonNull(onRunChange, "onRunChange");
+            return this;
+        }
+
+        /** Perform a REST refresh after every subscription to the run change channel. */
+        public Builder onRunSubscribed(Runnable onRunSubscribed) {
+            this.onRunSubscribed = Objects.requireNonNull(onRunSubscribed, "onRunSubscribed");
             return this;
         }
 

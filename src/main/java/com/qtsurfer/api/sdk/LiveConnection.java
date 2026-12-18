@@ -36,6 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -63,7 +64,7 @@ public final class LiveConnection implements AutoCloseable {
         this.options = options;
     }
 
-    /** Mint a token, connect, and resolve after the signal channel is subscribed. */
+    /** Mint a token, connect, and resolve after the requested channels are subscribed. */
     public static CompletableFuture<LiveConnection> connect(
             String runId, LiveConnectionOptions options, Supplier<String> tokenProvider) {
         Objects.requireNonNull(runId, "runId");
@@ -101,12 +102,18 @@ public final class LiveConnection implements AutoCloseable {
             });
             LiveConnection connection = new LiveConnection(runId, client, options);
             reference.set(connection);
+            boolean watchRun = options.onRunChange() != null || options.onRunSubscribed() != null;
+            AtomicInteger subscriptionsRemaining = new AtomicInteger(watchRun ? 2 : 1);
+            AtomicBoolean signalAcknowledged = new AtomicBoolean();
             try {
                 Subscription subscription = client.newSubscription("sig:" + runId,
                         new SubscriptionEventListener() {
                     @Override
                     public void onSubscribed(Subscription source, SubscribedEvent event) {
-                        connection.ready.complete(connection);
+                        if (signalAcknowledged.compareAndSet(false, true)
+                                && subscriptionsRemaining.decrementAndGet() == 0) {
+                            connection.ready.complete(connection);
+                        }
                     }
 
                     @Override
@@ -131,6 +138,7 @@ public final class LiveConnection implements AutoCloseable {
                 });
                 connection.subscription = subscription;
                 subscription.subscribe();
+                if (watchRun) connection.subscribeRunChanges(subscriptionsRemaining);
                 client.connect();
             } catch (Exception error) {
                 connection.ready.completeExceptionally(error);
@@ -141,6 +149,54 @@ public final class LiveConnection implements AutoCloseable {
                     });
             return connection.ready;
         });
+    }
+
+    private void subscribeRunChanges(AtomicInteger subscriptionsRemaining) throws Exception {
+        AtomicBoolean acknowledged = new AtomicBoolean();
+        client.newSubscription("run:" + runId, new SubscriptionEventListener() {
+            @Override
+            public void onSubscribed(Subscription source, SubscribedEvent event) {
+                if (acknowledged.compareAndSet(false, true)
+                        && subscriptionsRemaining.decrementAndGet() == 0) {
+                    ready.complete(LiveConnection.this);
+                }
+                if (!closed.get() && options.onRunSubscribed() != null) {
+                    try {
+                        options.onRunSubscribed().run();
+                    } catch (RuntimeException error) {
+                        report(error);
+                    }
+                }
+            }
+
+            @Override
+            public void onPublication(Subscription source, PublicationEvent event) {
+                if (closed.get() || options.onRunChange() == null) return;
+                try {
+                    LiveRunChange change = MAPPER.readValue(event.getData(), LiveRunChange.class);
+                    if (change.v() == 1) options.onRunChange().accept(change);
+                } catch (IOException error) {
+                    report(new QTSError("Invalid live run change", error));
+                } catch (RuntimeException error) {
+                    report(error);
+                }
+            }
+
+            @Override
+            public void onError(Subscription source, SubscriptionErrorEvent event) {
+                report(event.getError());
+            }
+
+            @Override
+            public void onUnsubscribed(Subscription source, UnsubscribedEvent event) {
+                if (!closed.get()) {
+                    QTSError error = new QTSError("Live run subscription rejected: "
+                            + event.getCode() + " " + event.getReason());
+                    ready.completeExceptionally(error);
+                    report(error);
+                }
+            }
+        }).subscribe();
     }
 
     /**
