@@ -9,6 +9,7 @@ import com.qtsurfer.api.client.model.ScalarStrategyParamValue;
 import com.qtsurfer.api.client.model.EquityCurveOutMode;
 import com.qtsurfer.api.client.model.EquityCurveResult;
 import com.qtsurfer.api.client.model.JobState;
+import com.qtsurfer.api.client.model.PrepareAccepted;
 import com.qtsurfer.api.client.model.PrepareRequest;
 import com.qtsurfer.api.client.model.ResultMap;
 import com.qtsurfer.api.sdk.Backtest;
@@ -91,7 +92,8 @@ public final class BacktestWorkflow {
 
         return CompletableFuture.supplyAsync(() -> {
             emit(safeOpts.onProgress(), new BacktestProgress(BacktestStage.PREPARING, null));
-            String prepareJobId = prepareData(req, safeOpts);
+            PrepareAccepted prepared = prepareData(req, safeOpts);
+            String prepareJobId = prepared.getJobId();
 
             emit(safeOpts.onProgress(), new BacktestProgress(BacktestStage.EXECUTING, null));
             AcceptedJob accepted = call(
@@ -101,7 +103,7 @@ public final class BacktestWorkflow {
             if (accepted == null || accepted.getJobId() == null) {
                 throw new QTSExecutionError("Missing jobId in execute response");
             }
-            return buildJob(accepted.getJobId(), strategy, req, safeOpts);
+            return buildJob(accepted.getJobId(), prepared.getCadence(), strategy, req, safeOpts);
         }, executor);
     }
 
@@ -237,7 +239,8 @@ public final class BacktestWorkflow {
     }
 
     private Backtest buildJob(
-            String executeJobId, Strategy strategy, BacktestRequest req, BacktestOptions opts) {
+            String executeJobId, String cadence, Strategy strategy, BacktestRequest req,
+            BacktestOptions opts) {
         SubmissionPublisher<BacktestProgress> publisher = new SubmissionPublisher<>(executor, 16);
         AtomicReference<State> state = new AtomicReference<>(State.EXECUTING);
         CompletableFuture<ResultMap> resultFuture = new CompletableFuture<>();
@@ -282,7 +285,7 @@ public final class BacktestWorkflow {
             }
         });
 
-        return new Backtest(executeJobId, strategy, resultFuture, publisher, state, cancelHook);
+        return new Backtest(executeJobId, cadence, strategy, resultFuture, publisher, state, cancelHook);
     }
 
     private ResultMap pollExecution(
@@ -330,10 +333,14 @@ public final class BacktestWorkflow {
         return compiled;
     }
 
-    private String prepareData(BacktestRequest req, BacktestOptions opts) {
+    private PrepareAccepted prepareData(BacktestRequest req, BacktestOptions opts) {
         PrepareRequest body = new PrepareRequest()
                 .from(req.from())
                 .to(req.to());
+        // Without a cadence the platform prepares at the default of the plan, as before the field existed.
+        if (req.cadence() != null) {
+            body.cadence(req.cadence());
+        }
         if (req.instrument() != null) {
             body.instrument(req.instrument());
         }

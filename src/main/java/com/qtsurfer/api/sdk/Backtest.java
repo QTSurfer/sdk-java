@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>{@link #progress()} streams {@link BacktestProgress} events through a {@link Flow.Publisher}.</li>
  *   <li>{@link #cancel()} triggers a best-effort server-side {@code cancelExecution}.</li>
  *   <li>{@link #state()} returns a local snapshot of the lifecycle.</li>
+ *   <li>{@link #cadence()} says the cadence the data was prepared at, which the run read.</li>
  * </ul>
  */
 public final class Backtest {
@@ -24,6 +25,7 @@ public final class Backtest {
     public enum State { EXECUTING, COMPLETED, FAILED, CANCELED }
 
     private final String id;
+    private final String cadence;
     private final Strategy strategy;
     private final CompletableFuture<ResultMap> result;
     private final Flow.Publisher<BacktestProgress> progress;
@@ -38,7 +40,31 @@ public final class Backtest {
             Flow.Publisher<BacktestProgress> progress,
             AtomicReference<State> state,
             Runnable cancelHook) {
+        this(id, null, strategy, result, progress, state, cancelHook);
+    }
+
+    /**
+     * Internal constructor used by the SDK workflow; not part of the public contract.
+     *
+     * @param id         the execute jobId
+     * @param cadence    the cadence the data was prepared at, as the prepare reported it; may be
+     *                   {@code null} when it did not say
+     * @param strategy   the compiled strategy the run uses
+     * @param result     resolves with the final result
+     * @param progress   feed of progress events
+     * @param state      lifecycle holder, shared with the polling task
+     * @param cancelHook requests server-side cancellation
+     */
+    public Backtest(
+            String id,
+            String cadence,
+            Strategy strategy,
+            CompletableFuture<ResultMap> result,
+            Flow.Publisher<BacktestProgress> progress,
+            AtomicReference<State> state,
+            Runnable cancelHook) {
         this.id = Objects.requireNonNull(id, "id");
+        this.cadence = cadence;
         this.strategy = Objects.requireNonNull(strategy, "strategy");
         this.result = Objects.requireNonNull(result, "result");
         this.progress = Objects.requireNonNull(progress, "progress");
@@ -48,6 +74,16 @@ public final class Backtest {
 
     /** Server-side execute jobId. */
     public String id() { return id; }
+
+    /**
+     * The cadence the run reads, as the prepare reported it: the one the request named, or, when it
+     * named none, the default of the account's plan (the dataset's own cadence for a user dataset).
+     * Read it here rather than assuming the default, which depends on the plan.
+     *
+     * @return the cadence label, such as {@code "3m"}; {@code null} when the platform did not report
+     *         one
+     */
+    public String cadence() { return cadence; }
 
     /** The {@link Strategy} this backtest was run against. */
     public Strategy strategy() { return strategy; }

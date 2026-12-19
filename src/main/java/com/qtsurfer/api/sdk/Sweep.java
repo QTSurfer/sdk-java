@@ -31,6 +31,7 @@ import java.util.function.Function;
  *   <li>{@link #accepted()} carries what acceptance already answered — the effective
  *       seed, the grid size, whether this submission enqueued anything, and whether
  *       this is a walk-forward sweep.</li>
+ *   <li>{@link #getCadence()} says the cadence the data was prepared at, which every trial read.</li>
  * </ul>
  */
 public final class Sweep {
@@ -50,6 +51,7 @@ public final class Sweep {
     private final ExecuteSweepAccepted accepted;
     private final String requestId;
     private final String strategyId;
+    private final String cadence;
     private final CompletableFuture<ExecuteSweepResult> result;
     private final Flow.Publisher<SweepProgressEvent> progress;
     private final AtomicReference<State> state;
@@ -103,9 +105,40 @@ public final class Sweep {
             Runnable cancelHook,
             ResultsReader resultsReader,
             BiFunction<SweepObjective, String, SweepSensitivity> sensitivityReader) {
+        this(accepted, requestId, strategyId, null, result, progress, state, cancelHook,
+                resultsReader, sensitivityReader);
+    }
+
+    /**
+     * Internal constructor used by the SDK workflow; not part of the public contract.
+     *
+     * @param accepted          the platform's acceptance of the sweep, exactly as it answered
+     * @param requestId         the prepared dataset this sweep runs on
+     * @param strategyId        the compilation every trial runs
+     * @param cadence           the cadence the dataset was prepared at, as the prepare reported it;
+     *                          may be {@code null} when it did not say
+     * @param result            resolves with the final leaderboard
+     * @param progress          feed of progress events
+     * @param state             lifecycle holder, shared with the polling task
+     * @param cancelHook        requests server-side cancellation
+     * @param resultsReader     re-reads the leaderboard for an optional order, ranking and offset
+     * @param sensitivityReader reads sensitivity surfaces for an optional objective and offset
+     */
+    public Sweep(
+            ExecuteSweepAccepted accepted,
+            String requestId,
+            String strategyId,
+            String cadence,
+            CompletableFuture<ExecuteSweepResult> result,
+            Flow.Publisher<SweepProgressEvent> progress,
+            AtomicReference<State> state,
+            Runnable cancelHook,
+            ResultsReader resultsReader,
+            BiFunction<SweepObjective, String, SweepSensitivity> sensitivityReader) {
         this.accepted = Objects.requireNonNull(accepted, "accepted");
         this.requestId = Objects.requireNonNull(requestId, "requestId");
         this.strategyId = Objects.requireNonNull(strategyId, "strategyId");
+        this.cadence = cadence;
         this.result = Objects.requireNonNull(result, "result");
         this.progress = Objects.requireNonNull(progress, "progress");
         this.state = Objects.requireNonNull(state, "state");
@@ -140,6 +173,16 @@ public final class Sweep {
      * @return the strategyId
      */
     public String strategyId() { return strategyId; }
+
+    /**
+     * The cadence every trial read, as the prepare reported it: the one the request named, or,
+     * when it named none, the default of the account's plan (the dataset's own cadence for a user
+     * dataset). Read it here rather than assuming the default, which depends on the plan.
+     *
+     * @return the cadence label, such as {@code "3m"}; {@code null} when the platform did not report
+     *         one
+     */
+    public String getCadence() { return cadence; }
 
     /**
      * What acceptance already answered, before a single trial has run, exactly

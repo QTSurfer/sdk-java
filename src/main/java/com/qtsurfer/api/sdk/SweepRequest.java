@@ -86,6 +86,14 @@ import java.util.Objects;
  *                         characters; the platform enforces these limits and answers {@code 400} for an
  *                         entry outside them. It is part of the sweep: the same grid with other entries
  *                         is another sweep, and the order of the entries does not matter
+ * @param cadence          the width of the bars every trial reads, such as {@code "1m"} or
+ *                         {@code "1h"}; {@code null} names none, and the platform then prepares at
+ *                         the default of the account's plan (the dataset's own cadence for a user
+ *                         dataset). A managed exchange accepts the cadences its plan includes, and
+ *                         the platform answers {@code 402} for another one, so a named cadence is
+ *                         never replaced; the SDK does not check the label. The cadence in effect is
+ *                         {@link Sweep#getCadence()}. It is part of the sweep: the same grid at another
+ *                         cadence is another sweep
  */
 public record SweepRequest(
         String strategy,
@@ -108,8 +116,21 @@ public record SweepRequest(
         String offset,
         List<String> offsets,
         String attachDelay,
-        Map<String, String> attachContext
+        Map<String, String> attachContext,
+        String cadence
 ) {
+    /** Build a sweep request that names no cadence, so the platform prepares at its default. */
+    public SweepRequest(String strategy, String exchangeId, String instrument, String from, String to,
+                        Map<String, ParamAxis> params, SweepSampler sampler, Integer samples, Long seed,
+                        SweepObjective objective, WalkForwardSpec walkForward, String datasetId,
+                        String datasetVersionId, EquityCurveRequest equityCurve, Boolean storeSignals,
+                        DataSourceType type, SweepBaseConfig baseConfig, String offset, List<String> offsets,
+                        String attachDelay, Map<String, String> attachContext) {
+        this(strategy, exchangeId, instrument, from, to, params, sampler, samples, seed, objective,
+                walkForward, datasetId, datasetVersionId, equityCurve, storeSignals, type,
+                baseConfig, offset, offsets, attachDelay, attachContext, null);
+    }
+
     /** Build a sweep request that gives the strategies no notice data: {@code attachContext} is empty. */
     public SweepRequest(String strategy, String exchangeId, String instrument, String from, String to,
                         Map<String, ParamAxis> params, SweepSampler sampler, Integer samples, Long seed,
@@ -152,8 +173,9 @@ public record SweepRequest(
      * @throws NullPointerException     when a required field is missing, or when neither
      *                                  {@code instrument} nor {@code datasetId} is set
      * @throws IllegalArgumentException when the grid is empty, when both {@code instrument} and
-     *                                  {@code datasetId} are set, or when {@code datasetVersionId}
-     *                                  is set without {@code datasetId}
+     *                                  {@code datasetId} are set, when {@code datasetVersionId}
+     *                                  is set without {@code datasetId}, or when {@code cadence}
+     *                                  is blank
      */
     public SweepRequest {
         Objects.requireNonNull(strategy, "strategy");
@@ -185,6 +207,9 @@ public record SweepRequest(
         }
         type = type == null ? DataSourceType.TICKER : type;
         attachContext = attachContext == null ? Map.of() : Map.copyOf(attachContext);
+        if (cadence != null && cadence.isBlank()) {
+            throw new IllegalArgumentException("cadence must not be blank; leave it null to take the default");
+        }
     }
 
     /**
@@ -217,6 +242,7 @@ public record SweepRequest(
         private List<String> offsets;
         private String attachDelay;
         private final Map<String, String> attachContext = new LinkedHashMap<>();
+        private String cadence;
 
         /**
          * @param strategy strategy source code (Java)
@@ -347,6 +373,18 @@ public record SweepRequest(
         /** Select the execution emulator and other base configuration. */
         public Builder baseConfig(SweepBaseConfig baseConfig) { this.baseConfig = baseConfig; return this; }
 
+        /**
+         * Prepare the data at this cadence, the width of the bars every trial reads. Leave it unset
+         * to take the default: the finest cadence the account's plan includes for a managed
+         * exchange, or the dataset's own cadence for a user dataset. The platform refuses a cadence
+         * the plan does not include with {@code 402} and one it cannot serve with {@code 400}; the SDK
+         * does not check the label.
+         *
+         * @param cadence the cadence label, such as {@code "1m"}, {@code "15m"} or {@code "1h"}
+         * @return this builder
+         */
+        public Builder cadence(String cadence) { this.cadence = cadence; return this; }
+
         /** Attach at an offset from the first data point or at an ISO-8601 date-time. */
         public Builder offset(String offset) { this.offset = offset; return this; }
 
@@ -395,7 +433,7 @@ public record SweepRequest(
                     strategy, exchangeId, instrument, from, to,
                     params, sampler, samples, seed, objective, walkForward,
                     datasetId, datasetVersionId, equityCurve, storeSignals, type,
-                    baseConfig, offset, offsets, attachDelay, attachContext);
+                    baseConfig, offset, offsets, attachDelay, attachContext, cadence);
         }
     }
 }

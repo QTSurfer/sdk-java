@@ -9,6 +9,7 @@ import com.qtsurfer.api.client.model.ExecuteSweepGroupResult;
 import com.qtsurfer.api.client.model.ExecuteSweepGroupResultProgress;
 import com.qtsurfer.api.client.model.ExecuteSweepRequest;
 import com.qtsurfer.api.client.model.ExecuteSweepResult;
+import com.qtsurfer.api.client.model.PrepareAccepted;
 import com.qtsurfer.api.client.model.PrepareRequest;
 import com.qtsurfer.api.client.model.SweepAxis;
 import com.qtsurfer.api.client.model.SweepProgress;
@@ -109,7 +110,8 @@ public final class SweepWorkflow {
             String strategyId = compileStrategy(req.strategy());
 
             emit(safeOpts.onProgress(), new SweepProgressEvent(BacktestStage.PREPARING, null));
-            String requestId = prepareData(req, safeOpts);
+            PrepareAccepted prepared = prepareData(req, safeOpts);
+            String requestId = prepared.getJobId();
 
             emit(safeOpts.onProgress(), new SweepProgressEvent(BacktestStage.EXECUTING, null));
             ExecuteSweepAccepted accepted = ApiCalls.call(
@@ -122,7 +124,7 @@ public final class SweepWorkflow {
             }
             // The handle addresses the sweep with the requestId of the dataset just prepared —
             // the value this workflow already knows — rather than the acceptance echo of it.
-            return buildSweep(accepted, requestId, strategyId, req, safeOpts);
+            return buildSweep(accepted, requestId, prepared.getCadence(), strategyId, req, safeOpts);
         }, executor);
     }
 
@@ -162,10 +164,14 @@ public final class SweepWorkflow {
         }, executor);
     }
 
-    private String prepareData(SweepRequest req, SweepOptions opts) {
+    private PrepareAccepted prepareData(SweepRequest req, SweepOptions opts) {
         PrepareRequest body = new PrepareRequest()
                 .from(req.from())
                 .to(req.to());
+        // Without a cadence the platform prepares at the default of the plan, as before the field existed.
+        if (req.cadence() != null) {
+            body.cadence(req.cadence());
+        }
         if (req.instrument() != null) {
             body.instrument(req.instrument());
         }
@@ -253,7 +259,7 @@ public final class SweepWorkflow {
     }
 
     private Sweep buildSweep(
-            ExecuteSweepAccepted accepted, String requestId, String strategyId,
+            ExecuteSweepAccepted accepted, String requestId, String cadence, String strategyId,
             SweepRequest req, SweepOptions opts) {
 
         String sweepId = accepted.getSweepId();
@@ -300,7 +306,7 @@ public final class SweepWorkflow {
         });
 
         return new Sweep(
-                accepted, requestId, strategyId, resultFuture, publisher, state, cancelHook,
+                accepted, requestId, strategyId, cadence, resultFuture, publisher, state, cancelHook,
                 (order, ranking, offset) -> readResults(
                         req.exchangeId(), req.type(), requestId, sweepId, order, ranking, offset, QTSError::new),
                 (objective, offset) -> readSensitivity(

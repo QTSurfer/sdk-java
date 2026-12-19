@@ -4,15 +4,9 @@ Examples assume an authenticated `QTSurfer qts`; see [auth.md](auth.md) for setu
 
 ## Backtest workflow
 
-Managed-exchange preparation accepts the cadences included in the account's plan; see the API's
-[cadences by plan](https://www.qtsurfer.com/docs/developers/api/backtest_execute#cadences-by-plan)
-table. When the high-level SDK omits cadence, the API uses that plan's default. A cadence outside the
-plan returns `402 PlanRequiredError`, which is not retryable; inspect `QTSError.getUpgradeUrl()` when
-provided. The accepted response's `PrepareAccepted.getCadence()` reports the cadence in effect for
-direct API-client calls. The high-level backtest and sweep workflows keep that acceptance internal.
-For a user dataset, the plan does not limit cadence: omission uses the dataset's own cadence, and an
-explicit cadence must be equal or a coarser exact multiple. DEX venues are not direct backtest sources:
-import history as a dataset first, then use `exchangeId=user`.
+Managed-exchange preparation accepts the cadences included in the account's plan, and a request can
+name one: see [Cadence](#cadence). DEX venues are not direct backtest sources: import history as a
+dataset first, then use `exchangeId=user`.
 
 A kline backtest over `exchangeId: user` requires the selected ready dataset version to have
 `type=klines`; its stored cadence or a coarser exact multiple is used. Prepare rejects other data
@@ -38,7 +32,8 @@ ResultMap result = qts.executeBacktest(BacktestRequest.builder()
 
 `executeBacktest(request)` compiles the source, prepares the requested window, submits execution, polls
 both asynchronous stages, and completes with `ResultMap`. Polling uses Failsafe exponential backoff
-and optional stage timeouts.
+and optional stage timeouts, and waits out a `429` (see [Rate limits while
+polling](#rate-limits-while-polling)).
 
 Execution can return HTTP `409` when a compiled strategy is incompatible with the current engine. The
 SDK exposes this as `QTSError` (including `getStatusCode()` and the server message). Register the
@@ -76,6 +71,82 @@ ResultMap result = job.await().join();
 `Backtest.cancel()` stops SDK polling and makes a best-effort backend cancellation. Cancelling the
 `CompletableFuture` returned by the shortcut only stops the caller's wait; it does not cancel a
 server-side run.
+
+### Cadence
+
+`cadence` is the width of the bars the data is prepared at, and so the width of the bars the
+strategy reads, such as `"1m"`, `"15m"` or `"1h"`. Set it on `BacktestRequest` or `SweepRequest`, and
+the SDK sends it with the prepare. A kline run reads bars of exactly that width.
+
+```java
+BacktestRequest request = BacktestRequest.builder()
+        .strategy(source)
+        .exchangeId("binance")
+        .instrument("BTC/USDT")
+        .from("2026-04-13T00:00:00Z")
+        .to("2026-04-14T00:00:00Z")
+        .cadence("15m")
+        .build();
+
+Strategy strategy = qts.compile(request).join();
+Backtest job = strategy.executeBacktest(request).join();
+String effective = job.cadence();           // "15m": what the prepare answered
+ResultMap result = job.await().join();
+
+Sweep sweep = qts.sweep(SweepRequest.builder()
+        .strategy(source)
+        .exchangeId("binance")
+        .instrument("BTC/USDT")
+        .from("2026-01-01T00:00:00Z")
+        .to("2026-02-01T00:00:00Z")
+        .param("rsiPeriod", ParamAxis.range(7, 28, 1))
+        .cadence("1h")
+        .build()).join();
+String sweepCadence = sweep.getCadence();   // "1h"
+```
+
+- **Default.** Without `cadence` nothing is sent, and the platform prepares at a default that
+  depends on the account: the finest cadence the plan includes for a managed exchange, and the
+  dataset's own cadence for a user dataset (`exchangeId=user`). Two accounts that send the same
+  request can therefore run at different cadences. See the API's
+  [cadences by plan](https://www.qtsurfer.com/docs/developers/api/backtest_execute#cadences-by-plan)
+  table.
+- **The effective cadence is the one that counts.** It is the cadence the prepare answered, and the
+  one the run reads. Read it from `Backtest.cadence()` or `Sweep.getCadence()` instead of assuming
+  the default; it is `null` only when the platform did not report one. A handle exists only once
+  the platform has accepted the run, so use the decomposed API above to read it:
+  `executeBacktest(request)` on `QTSurfer` completes with a `ResultMap`, which does not carry it.
+- **A named cadence is never replaced.** A managed exchange accepts the cadences its plan includes;
+  another one fails the prepare with `402 PlanRequiredError`, which is not retryable (inspect
+  `QTSError.getUpgradeUrl()` when provided), and a label the platform does not serve is `400`.
+  The SDK does not check the label. A blank `cadence` is refused when the request is built.
+- **User datasets.** The plan does not limit cadence there: an explicit cadence must be equal to the
+  dataset's own or a coarser exact multiple of it, and a finer one is `400`.
+- **Sweep groups.** `SweepGroupRequest` has no `cadence`: the platform prepares each of your
+  datasets at its own cadence.
+- It is part of the run. The same request at another cadence is another job or sweep.
+
+### Rate limits while polling
+
+An HTTP `429` while the SDK is polling (the prepare status, a backtest, a sweep or a sweep group)
+does not end the run. The platform, or a gateway in front of it, asked for fewer requests, so the
+SDK waits and reads again; the job itself has not changed. The status alone is enough to recognize
+it: a response with no `Retry-After` and no JSON body is waited out the same way.
+
+- **How long.** The `Retry-After` of the response, in whole seconds, and never less than the poll
+  interval, so a `Retry-After: 0` gives the next regular poll. Any other value of the header, a date
+  for instance, is ignored, and a value above one hour is cut to one hour. Without a usable
+  `Retry-After` the wait is 1 s, then 2 s, 4 s, 8 s and 16 s, then 30 s while the `429`s go on; it
+  starts again from 1 s after a read that is answered.
+- **The timeout still bounds the stage.** The wait counts against the stage `timeout`. When the next
+  wait does not fit in what is left of it, the stage fails at once with `QTSTimeoutError`, and the
+  `429` is its cause (`getStatusCode()` is `429`). With no `timeout` the poll keeps waiting for as
+  long as the `429`s go on, so set one when that bound matters.
+- **Cancellation.** Interrupting the polling thread ends the wait and the stage with
+  `QTSCanceledError`.
+- **What is not waited out.** A `429` on a submission (prepare, execute, a sweep or a group) is the
+  platform refusing new work, and it fails as it always has. So does a `429` whose JSON body says
+  `retryable: false`, such as a limit of the account's plan: waiting would not clear it.
 
 ## Read an existing result
 

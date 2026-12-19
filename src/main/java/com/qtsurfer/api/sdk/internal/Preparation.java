@@ -37,11 +37,13 @@ public final class Preparation {
      * @param timeout         deadline for the stage; {@code null} disables
      * @param onPercent       called after each poll that reports size information; may be {@code null}
      * @param onPrepared      called once with the terminal state; may be {@code null}
-     * @return the prepare jobId, which identifies the prepared dataset
+     * @return the acceptance of the prepare: its jobId identifies the prepared dataset, and its
+     *         cadence is the one the data was prepared at, the one asked for in {@code body} or the
+     *         default of the plan (or of the dataset)
      * @throws QTSPreparationError when the submission, a status read, or the preparation itself fails
      * @throws QTSCanceledError    when the preparation is aborted server-side
      */
-    public static String prepare(
+    public static PrepareAccepted prepare(
             BacktestingApi api,
             String exchangeId,
             DataSourceType type,
@@ -86,7 +88,7 @@ public final class Preparation {
         if (onPrepared != null) {
             onPrepared.accept(state);
         }
-        return prepareJobId;
+        return accepted;
     }
 
     private static String detailOrDefault(String detail, String fallback) {

@@ -46,7 +46,7 @@ import java.util.Objects;
  *                         {@code datasetId} — exactly one of the two must be set
  * @param from             range start (ISO-8601, ISO DATE, or BASIC ISO DATE)
  * @param to               range end (same formats as {@code from}; must be {@code > from})
- * @param storeSignals     when {@code Boolean.TRUE}, the worker uploads emitted signals to object storage
+ * @param storeSignals     when {@code Boolean.TRUE}, the platform stores the signals the strategy emits to object storage
  *                         and the result includes {@code signalsUrl} / {@code signalsId}; {@code null} keeps the server default
  * @param datasetId        id of a dataset created with {@link QTSurfer#createDataset}; mutually
  *                         exclusive with {@code instrument}
@@ -72,6 +72,14 @@ import java.util.Objects;
  *                         these limits and answers {@code 400} for an entry outside them. It is part of
  *                         the run: the same request with other entries is another run, and the order of
  *                         the entries does not matter
+ * @param cadence          the width of the bars the strategy reads, such as {@code "1m"} or
+ *                         {@code "1h"}; {@code null} names none, and the platform then prepares at
+ *                         the default of the account's plan (the dataset's own cadence for a user
+ *                         dataset). A managed exchange accepts the cadences its plan includes, and
+ *                         the platform answers {@code 402} for another one, so a named cadence is
+ *                         never replaced; the SDK does not check the label. The cadence in effect is
+ *                         {@link Backtest#cadence()}. It is part of the run: the same request at
+ *                         another cadence is another run
  */
 public record BacktestRequest(
         String strategy,
@@ -88,8 +96,19 @@ public record BacktestRequest(
         DataSourceType type,
         String offset,
         String attachDelay,
-        Map<String, String> attachContext
+        Map<String, String> attachContext,
+        String cadence
 ) {
+    /** Build a request that names no cadence, so the platform prepares at its default. */
+    public BacktestRequest(String strategy, String exchangeId, String instrument, String from, String to,
+                           Boolean storeSignals, String datasetId, String datasetVersionId,
+                           EquityCurveOptions equityCurve, SweepBaseConfig baseConfig,
+                           Map<String, Object> params, DataSourceType type, String offset, String attachDelay,
+                           Map<String, String> attachContext) {
+        this(strategy, exchangeId, instrument, from, to, storeSignals, datasetId, datasetVersionId,
+                equityCurve, baseConfig, params, type, offset, attachDelay, attachContext, null);
+    }
+
     /** Build a request that gives the strategy no notice data: {@code attachContext} is empty. */
     public BacktestRequest(String strategy, String exchangeId, String instrument, String from, String to,
                            Boolean storeSignals, String datasetId, String datasetVersionId,
@@ -145,6 +164,9 @@ public record BacktestRequest(
         params = params == null ? Map.of() : Map.copyOf(params);
         type = type == null ? DataSourceType.TICKER : type;
         attachContext = attachContext == null ? Map.of() : Map.copyOf(attachContext);
+        if (cadence != null && cadence.isBlank()) {
+            throw new IllegalArgumentException("cadence must not be blank; leave it null to take the default");
+        }
         if (params.size() > 64) {
             throw new IllegalArgumentException("params may hold at most 64 properties");
         }
@@ -177,6 +199,7 @@ public record BacktestRequest(
         private String offset;
         private String attachDelay;
         private final Map<String, String> attachContext = new LinkedHashMap<>();
+        private String cadence;
 
         public Builder strategy(String strategy) { this.strategy = strategy; return this; }
         public Builder exchangeId(String exchangeId) { this.exchangeId = exchangeId; return this; }
@@ -212,6 +235,18 @@ public record BacktestRequest(
             this.params.putAll(Objects.requireNonNull(params, "params"));
             return this;
         }
+
+        /**
+         * Prepare the data at this cadence, the width of the bars the strategy reads. Leave it unset
+         * to take the default: the finest cadence the account's plan includes for a managed
+         * exchange, or the dataset's own cadence for a user dataset. The platform refuses a cadence
+         * the plan does not include with {@code 402} and one it cannot serve with {@code 400}; the SDK
+         * does not check the label.
+         *
+         * @param cadence the cadence label, such as {@code "1m"}, {@code "15m"} or {@code "1h"}
+         * @return this builder
+         */
+        public Builder cadence(String cadence) { this.cadence = cadence; return this; }
 
         /** Attach at a duration from the first data point or at an ISO-8601 date-time. */
         public Builder offset(String offset) { this.offset = offset; return this; }
@@ -251,7 +286,7 @@ public record BacktestRequest(
         public BacktestRequest build() {
             return new BacktestRequest(
                     strategy, exchangeId, instrument, from, to, storeSignals, datasetId, datasetVersionId,
-                    equityCurve, baseConfig, params, type, offset, attachDelay, attachContext);
+                    equityCurve, baseConfig, params, type, offset, attachDelay, attachContext, cadence);
         }
     }
 }

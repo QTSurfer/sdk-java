@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.46.0] — 2026-12-19
+
+### Added ✨
+
+- Choose the cadence a backtest or a sweep runs at with `cadence(String)` on
+  `BacktestRequest.Builder` and `SweepRequest.Builder`, for example `"15m"` or `"1h"`. The SDK
+  sends it with the prepare. Leave it out and the platform prepares at the default for the
+  account, as before. A cadence the account's plan does not include is refused by the platform
+  (`402`), not replaced. `BacktestRequest` and `SweepRequest` gain `cadence` as their last record
+  component, and every earlier constructor still builds the same request, with no cadence.
+- Read the cadence a run was prepared at with `Backtest.cadence()` and `Sweep.getCadence()`, as
+  the prepare answered it. It is the one that counts when you named none, because the default
+  depends on the account's plan. It is `null` only when the platform did not report one.
+
+### Fixed 🐛
+
+- A `429` while the SDK is polling no longer ends the flow with an error. The polls of the prepare,
+  of a backtest, of a sweep and of a sweep group now wait and read again: for the `Retry-After` of
+  the response, in seconds, when it has one, and otherwise 1 s, 2 s, 4 s and so on up to 30 s. A
+  `429` from a gateway, with no `Retry-After` and no JSON body, is waited out the same way. The
+  wait never outlasts the stage's `timeout`: when the next wait would not fit in it, the stage
+  fails at once with `QTSTimeoutError`, and interrupting the polling thread ends it with
+  `QTSCanceledError`. A `429` on a submission, and a `429` whose body says `retryable: false`,
+  still fail as before.
+
 ## [0.45.0] — 2026-12-19
 
 ### Added ✨

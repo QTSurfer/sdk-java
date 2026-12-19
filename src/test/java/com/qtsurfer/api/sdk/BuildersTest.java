@@ -244,6 +244,101 @@ class BuildersTest {
     }
 
     @Test
+    void backtestRequestCarriesTheCadenceItIsGiven() {
+        BacktestRequest request = BacktestRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-04-13T00:00:00Z")
+                .to("2026-04-14T00:00:00Z")
+                .cadence("15m")
+                .build();
+
+        assertEquals("15m", request.cadence());
+    }
+
+    @Test
+    void backtestRequestWithoutACadenceNamesNone() {
+        BacktestRequest built = BacktestRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-04-13T00:00:00Z")
+                .to("2026-04-14T00:00:00Z")
+                .build();
+        // The record as it was before cadence: same fields, same arity.
+        BacktestRequest legacy = new BacktestRequest("class S {}", "binance", "BTC/USDT",
+                "2026-04-13T00:00:00Z", "2026-04-14T00:00:00Z", null, null, null, null, null, Map.of(),
+                null, "1m", "5s", Map.of("risk.score", "72"));
+
+        assertNull(built.cadence());
+        assertNull(legacy.cadence());
+        assertEquals("1m", legacy.offset());
+        assertEquals(Map.of("risk.score", "72"), legacy.attachContext());
+    }
+
+    @Test
+    void sweepRequestCarriesTheCadenceItIsGiven() {
+        SweepRequest request = SweepRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-01-01T00:00:00Z")
+                .to("2026-02-01T00:00:00Z")
+                .param("rsiPeriod", ParamAxis.range(7, 28, 1))
+                .cadence("1h")
+                .build();
+
+        assertEquals("1h", request.cadence());
+    }
+
+    @Test
+    void sweepRequestWithoutACadenceNamesNone() {
+        SweepRequest built = SweepRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-01-01T00:00:00Z")
+                .to("2026-02-01T00:00:00Z")
+                .param("rsiPeriod", ParamAxis.range(7, 28, 1))
+                .build();
+        // The record as it was before cadence: same fields, same arity.
+        SweepRequest legacy = new SweepRequest("class S {}", "binance", "BTC/USDT",
+                "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z",
+                Map.of("rsiPeriod", ParamAxis.range(7, 28, 1)),
+                null, null, null, null, null, null, null, null, null, null, null, "1m", null, "5s",
+                Map.of("risk.score", "72"));
+
+        assertNull(built.cadence());
+        assertNull(legacy.cadence());
+        assertEquals("1m", legacy.offset());
+        assertEquals(Map.of("risk.score", "72"), legacy.attachContext());
+    }
+
+    /** A blank cadence is a slip, not a request for the default: the default is leaving it out. */
+    @Test
+    void aBlankCadenceIsRefused() {
+        BacktestRequest.Builder backtest = BacktestRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-04-13T00:00:00Z")
+                .to("2026-04-14T00:00:00Z");
+        SweepRequest.Builder sweep = SweepRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-01-01T00:00:00Z")
+                .to("2026-02-01T00:00:00Z")
+                .param("rsiPeriod", ParamAxis.range(7, 28, 1));
+
+        assertThrows(IllegalArgumentException.class, () -> backtest.cadence("").build());
+        assertThrows(IllegalArgumentException.class, () -> backtest.cadence("  ").build());
+        assertThrows(IllegalArgumentException.class, () -> sweep.cadence("").build());
+        assertThrows(IllegalArgumentException.class, () -> sweep.cadence(" ").build());
+    }
+
+    @Test
     void backtestOptionsDefaultsHaveSaneValues() {
         BacktestOptions opts = BacktestOptions.defaults();
         assertEquals(BacktestOptions.DEFAULT_POLL_INTERVAL, opts.pollInterval());
