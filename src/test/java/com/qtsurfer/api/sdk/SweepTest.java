@@ -22,6 +22,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -326,6 +327,37 @@ class SweepTest {
         assertInstanceOf(QTSExecutionError.class, ex.getCause());
         assertTrue(ex.getCause().getMessage().contains("HTTP 400"));
         assertTrue(ex.getCause().getMessage().contains("grid exceeds the server limit"));
+    }
+
+    /** The notice data is part of the sweep, and acceptance echoes it as sent. */
+    @Test
+    void sendsAttachContextWithTheSweepAndAcceptanceEchoesIt() throws Exception {
+        sweepAcceptedBody.set("""
+                {"sweepId":"swp-1","requestId":"prep-1","totalRuns":44,"shards":4,"seed":99,\
+                "queued":true,"attachContext":{"risk.score":"72"}}""");
+        sweepResults.add(completed());
+
+        Sweep sweep = qts.sweep(request().attachContext("risk.score", "72").build(), fastOpts().build())
+                .get(10, TimeUnit.SECONDS);
+        sweep.await().get(10, TimeUnit.SECONDS);
+
+        JsonNode body = MAPPER.readTree(call("POST", "/executeSweep/prep-1").body());
+        assertEquals(1, body.get("attachContext").size());
+        assertEquals("72", body.get("attachContext").get("risk.score").asText());
+        assertEquals(Map.of("risk.score", "72"), sweep.getAccepted().getAttachContext());
+    }
+
+    /** A sweep that carries no notice data is the request it was before the field existed. */
+    @Test
+    void sendsNoAttachContextUnlessAsked() throws Exception {
+        sweepResults.add(completed());
+
+        qts.sweep(request().build(), fastOpts().build())
+                .get(10, TimeUnit.SECONDS)
+                .await().get(10, TimeUnit.SECONDS);
+
+        JsonNode body = MAPPER.readTree(call("POST", "/executeSweep/prep-1").body());
+        assertFalse(body.has("attachContext"), "unexpected body: " + body);
     }
 
     @Test

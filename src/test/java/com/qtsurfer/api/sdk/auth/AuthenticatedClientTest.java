@@ -2,13 +2,18 @@ package com.qtsurfer.api.sdk.auth;
 
 import com.qtsurfer.api.client.model.AuthTokenResponse;
 import com.qtsurfer.api.client.model.AuthTokenRejected;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResult;
 import com.qtsurfer.api.client.model.InstrumentDetail;
 import com.qtsurfer.api.client.model.ResultMap;
 import com.qtsurfer.api.sdk.BacktestOutcome;
 import com.qtsurfer.api.sdk.LivePaperEquityQuery;
 import com.qtsurfer.api.sdk.LiveSignalsQuery;
 import com.qtsurfer.api.sdk.LiveCommandRequestBuilder;
+import com.qtsurfer.api.sdk.ParamAxis;
 import com.qtsurfer.api.sdk.QTSurfer;
+import com.qtsurfer.api.sdk.SweepGroup;
+import com.qtsurfer.api.sdk.SweepGroupOptions;
+import com.qtsurfer.api.sdk.SweepGroupRequest;
 import com.qtsurfer.api.sdk.ValidationOutcome;
 import com.qtsurfer.api.sdk.errors.QTSAuthError;
 import com.qtsurfer.api.sdk.errors.QTSDownloadError;
@@ -21,8 +26,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -113,6 +120,17 @@ class AuthenticatedClientTest {
                 body = (status == 200
                         ? resultBody.get()
                         : "{\"error\":\"" + status + "\"}").getBytes(StandardCharsets.UTF_8);
+                ctype = "application/json";
+            } else if (path.endsWith("/executeSweepGroup")) {
+                status = 202;
+                body = ("{\"groupId\":\"grp-1\",\"queued\":true,\"datasets\":[],\"gridSize\":22,"
+                        + "\"totalRuns\":44,\"seed\":7}").getBytes(StandardCharsets.UTF_8);
+                ctype = "application/json";
+            } else if (path.contains("/executeSweepGroup/")) {
+                status = 200;
+                body = ("{\"groupId\":\"grp-1\",\"status\":\"COMPLETED\",\"rank\":\"winRate\","
+                        + "\"datasets\":[],\"leaderboardSize\":0,\"truncated\":false,\"leaderboard\":[]}")
+                        .getBytes(StandardCharsets.UTF_8);
                 ctype = "application/json";
             } else if (path.endsWith("/strategy")) {
                 int idx = compileCalls.getAndIncrement();
@@ -245,6 +263,34 @@ class AuthenticatedClientTest {
                 && r.query().contains("includeDeleted=true")));
         assertTrue(requests.stream().filter(r -> r.path().startsWith("/v1/account")
                 || r.path().equals("/v1/live")).allMatch(r -> "Bearer jwt-live".equals(r.authorization())));
+    }
+
+    @Test
+    void authenticatedClientRunsASweepGroupWithItsOwnToken() throws Exception {
+        tokenResponses.add(jwt("jwt-group", "pro"));
+        compileStatuses.add(200);
+        AuthenticatedClient session = QTSurfer.authenticate("ak_group", opts());
+
+        SweepGroup group = session.executeSweepGroup(
+                        SweepGroupRequest.builder()
+                                .strategy("class S {}")
+                                .datasetIds(List.of("ds_a", "ds_b"))
+                                .param("rsiPeriod", ParamAxis.range(7, 28, 1))
+                                .build(),
+                        SweepGroupOptions.builder()
+                                .pollInterval(Duration.ofMillis(5))
+                                .maxPollInterval(Duration.ofMillis(10))
+                                .build())
+                .get(10, TimeUnit.SECONDS);
+
+        assertEquals("grp-1", group.getId());
+        assertEquals(7L, group.getAccepted().getSeed());
+        assertEquals(ExecuteSweepGroupResult.StatusEnum.COMPLETED,
+                group.await().get(10, TimeUnit.SECONDS).getStatus());
+        assertTrue(requests.stream().anyMatch(r -> r.path().equals("/v1/backtest/user/ticker/executeSweepGroup")
+                && "POST".equals(r.method())));
+        assertTrue(requests.stream().filter(r -> r.path().contains("/executeSweepGroup"))
+                .allMatch(r -> "Bearer jwt-group".equals(r.authorization())));
     }
 
     @Test

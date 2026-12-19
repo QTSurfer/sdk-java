@@ -561,6 +561,60 @@ public final class QTSurfer {
     }
 
     /**
+     * Equivalent to {@link #executeSweepGroup(SweepGroupRequest, SweepGroupOptions)} with
+     * {@link SweepGroupOptions#defaults()}.
+     *
+     * @param request the datasets and the grid
+     * @return the handle, once the platform has accepted the group
+     */
+    public CompletableFuture<SweepGroup> executeSweepGroup(SweepGroupRequest request) {
+        return executeSweepGroup(request, SweepGroupOptions.defaults());
+    }
+
+    /**
+     * Run one parameter sweep over several of your own datasets, then resolve once the platform has
+     * accepted the group, handing back a {@link SweepGroup} that keeps polling the leaderboard in
+     * the background.
+     *
+     * <p>Each dataset gets an ordinary sweep with the same grid and seed, and the leaderboard scores
+     * every parameter vector across the datasets: in how many it traded, in how many it gained, and
+     * how those gains and losses add up. Name the datasets by collection (less any exclusions) or by
+     * list, see {@link SweepGroupRequest}.
+     *
+     * <p>The workflow is compile, then submit. There is no prepare stage and no {@code requestId}:
+     * the platform prepares each dataset itself, over the whole span of its current version, when it
+     * accepts the submit. The submit freezes the selection, so a dataset added to a collection
+     * later is not in a group already submitted, and answers with the frozen list on
+     * {@link SweepGroup#getAccepted()}.
+     *
+     * <p>The returned future completes exceptionally with
+     * {@link com.qtsurfer.api.sdk.errors.QTSStrategyCompileError} if compilation fails,
+     * {@link com.qtsurfer.api.sdk.errors.QTSExecutionError} if the platform rejects the group, or
+     * {@link com.qtsurfer.api.sdk.errors.QTSTimeoutError} if a stage exceeds its configured
+     * timeout. A rejection is {@code 400} and names <em>every</em> dataset that is refused and why
+     * (deleted, without a ready version, holding the wrong kind of data for the request's
+     * {@code type}, or spanning more than the plan allows), fewer than two datasets, or a grid
+     * over a limit; nothing is created when any dataset is refused. A collection that does not exist
+     * or is not yours is {@code 404}, a strategy that cannot run is {@code 402} or {@code 409}, and
+     * sweep capacity or the concurrency limit is {@code 429}.
+     *
+     * <p>What the group <em>found</em> arrives through {@link SweepGroup#await()}, which is also
+     * where the semantics of the leaderboard are documented. A group counts as one of your running
+     * executions until a read shows it has ended or it is cancelled, so read it through to the end
+     * with {@link SweepGroup#await()} or stop it with {@link SweepGroup#cancel()}.
+     *
+     * @param request the datasets and the grid
+     * @param options tuning knobs (poll interval, timeout, progress callback, leaderboard order)
+     *                applied to the execute stage; {@code null} takes
+     *                {@link SweepGroupOptions#defaults()}
+     * @return the handle, once the platform has accepted the group
+     */
+    public CompletableFuture<SweepGroup> executeSweepGroup(SweepGroupRequest request, SweepGroupOptions options) {
+        Objects.requireNonNull(request, "request");
+        return sweepWorkflow.submitGroup(request, options);
+    }
+
+    /**
      * Read a retained sweep trial's equity curve without starting or polling a sweep.
      *
      * <p>Pass {@code null} for a transform argument to inherit that sweep's submission default.

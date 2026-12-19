@@ -64,6 +64,14 @@ import java.util.Objects;
  *                         user dataset that dataset's version must hold candles
  * @param offset optional duration from the first data point or ISO-8601 date-time
  * @param attachDelay optional duration added to the offset; defaults to zero
+ * @param attachContext    text the strategy reads in {@code onAttach} through {@code getData},
+ *                         {@code hasData}, {@code getDataCount} and {@code getDataKey}, as it reads a
+ *                         notice's data live; never {@code null}, and empty when the strategy is given
+ *                         none. Up to 32 entries, with lower-case keys such as {@code risk.score} of at
+ *                         most 64 characters and values of 1 to 256 characters; the platform enforces
+ *                         these limits and answers {@code 400} for an entry outside them. It is part of
+ *                         the run: the same request with other entries is another run, and the order of
+ *                         the entries does not matter
  */
 public record BacktestRequest(
         String strategy,
@@ -79,8 +87,18 @@ public record BacktestRequest(
         Map<String, Object> params,
         DataSourceType type,
         String offset,
-        String attachDelay
+        String attachDelay,
+        Map<String, String> attachContext
 ) {
+    /** Build a request that gives the strategy no notice data: {@code attachContext} is empty. */
+    public BacktestRequest(String strategy, String exchangeId, String instrument, String from, String to,
+                           Boolean storeSignals, String datasetId, String datasetVersionId,
+                           EquityCurveOptions equityCurve, SweepBaseConfig baseConfig,
+                           Map<String, Object> params, DataSourceType type, String offset, String attachDelay) {
+        this(strategy, exchangeId, instrument, from, to, storeSignals, datasetId, datasetVersionId,
+                equityCurve, baseConfig, params, type, offset, attachDelay, Map.of());
+    }
+
     /** Build the original single-instrument request with the default attachment time. */
     public BacktestRequest(String strategy, String exchangeId, String instrument, String from, String to,
                            Boolean storeSignals, String datasetId, String datasetVersionId,
@@ -126,6 +144,7 @@ public record BacktestRequest(
         Objects.requireNonNull(to, "to");
         params = params == null ? Map.of() : Map.copyOf(params);
         type = type == null ? DataSourceType.TICKER : type;
+        attachContext = attachContext == null ? Map.of() : Map.copyOf(attachContext);
         if (params.size() > 64) {
             throw new IllegalArgumentException("params may hold at most 64 properties");
         }
@@ -157,6 +176,7 @@ public record BacktestRequest(
         private DataSourceType type;
         private String offset;
         private String attachDelay;
+        private final Map<String, String> attachContext = new LinkedHashMap<>();
 
         public Builder strategy(String strategy) { this.strategy = strategy; return this; }
         public Builder exchangeId(String exchangeId) { this.exchangeId = exchangeId; return this; }
@@ -199,10 +219,39 @@ public record BacktestRequest(
         /** Add a duration to the chosen attachment time; the server defaults to zero. */
         public Builder attachDelay(String attachDelay) { this.attachDelay = attachDelay; return this; }
 
+        /**
+         * Give the strategy one entry of notice data to read in {@code onAttach}. Calling this twice
+         * with the same key replaces the earlier value.
+         *
+         * @param key   lower-case key such as {@code risk.score}, at most 64 characters
+         * @param value text of 1 to 256 characters; a number is sent as text, for example {@code "72"}
+         * @return this builder
+         */
+        public Builder attachContext(String key, String value) {
+            this.attachContext.put(
+                    Objects.requireNonNull(key, "key"),
+                    Objects.requireNonNull(value, "value"));
+            return this;
+        }
+
+        /**
+         * Replace the notice data the strategy reads in {@code onAttach}. An empty map gives the
+         * strategy none, as leaving it out does.
+         *
+         * @param attachContext the entries, as text to text
+         * @return this builder
+         */
+        public Builder attachContext(Map<String, String> attachContext) {
+            Map<String, String> entries = Objects.requireNonNull(attachContext, "attachContext");
+            this.attachContext.clear();
+            this.attachContext.putAll(entries);
+            return this;
+        }
+
         public BacktestRequest build() {
             return new BacktestRequest(
                     strategy, exchangeId, instrument, from, to, storeSignals, datasetId, datasetVersionId,
-                    equityCurve, baseConfig, params, type, offset, attachDelay);
+                    equityCurve, baseConfig, params, type, offset, attachDelay, attachContext);
         }
     }
 }

@@ -1,6 +1,6 @@
 # API coverage
 
-OpenAPI **0.128.81** and AsyncAPI **0.4.0**. This table maps every REST operation to its generated
+OpenAPI **0.128.101** and AsyncAPI **0.5.0**. This table maps every REST operation to its generated
 client and SDK entry point. Workflow stages have no standalone high-level method: the SDK owns
 their temporary identifiers, polling and cancellation. The generated client remains available
 when an application needs those lower-level calls directly.
@@ -26,12 +26,15 @@ when an application needs those lower-level calls directly.
 | `getStrategyCode` | `StrategyApi.getStrategyCode` | getStrategyCode | [strategy](strategy.md) |
 | `prepareBacktest` | `BacktestingApi.prepareBacktest` | Internal stage of executeBacktest, Strategy.backtest and sweep; high-level calls use the plan default; generated `PrepareAccepted` reports the effective cadence | [backtesting](backtesting.md) |
 | `getPrepareStatus` | `BacktestingApi.getPrepareStatus` | Internal preparation polling; workflows interpret coverage before execution | [backtesting](backtesting.md) |
-| `executeSweep` | `BacktestingApi.executeSweep` | sweep returns a Sweep handle | [backtesting](backtesting.md) |
+| `executeSweep` | `BacktestingApi.executeSweep` | sweep returns a Sweep handle; `SweepRequest.attachContext` is sent with it and echoed on the accepted response and the result | [backtesting](backtesting.md) |
+| `executeSweepGroup` | `BacktestingApi.executeSweepGroup` | executeSweepGroup returns a SweepGroup handle; a collection or a list of datasets, ranked across all of them | [backtesting](backtesting.md#sweeps-over-several-datasets) |
+| `getSweepGroupResult` | `BacktestingApi.getSweepGroupResult` | SweepGroup.await polls until the group is no longer running; SweepGroup.getResult re-reads the leaderboard in another order. Not wrapped as a standalone call by group id | [backtesting](backtesting.md#sweeps-over-several-datasets) |
+| `cancelSweepGroup` | `BacktestingApi.cancelSweepGroup` | SweepGroup.cancel. Not wrapped as a standalone call by group id | [backtesting](backtesting.md#sweeps-over-several-datasets) |
 | `getSweepResult` | `BacktestingApi.getSweepResult` | Sweep.getResults; Sweep.await | [backtesting](backtesting.md) |
 | `cancelSweep` | `BacktestingApi.cancelSweep` | Sweep.cancel; await waits for pending shards to settle | [backtesting](backtesting.md) |
 | `getSweepSensitivity` | `BacktestingApi.getSweepSensitivity` | Sweep.getSensitivity | [backtesting](backtesting.md) |
 | `getSweepRunEquityCurve` | `BacktestingApi.getSweepRunEquityCurve` | getSweepRunEquityCurve; getBoundedSweepRunEquityCurve provides normalized bounded points | [backtesting](backtesting.md) |
-| `executeBacktest` | `BacktestingApi.executeBacktest` | executeBacktest; Strategy.backtest manages compile, preparation and execution | [backtesting](backtesting.md) |
+| `executeBacktest` | `BacktestingApi.executeBacktest` | executeBacktest; Strategy.backtest manages compile, preparation and execution; `BacktestRequest.attachContext` is sent with it | [backtesting](backtesting.md) |
 | `cancelBacktest` | `BacktestingApi.cancelBacktest` | Backtest.cancel on the handle from Strategy.backtest | [backtesting](backtesting.md) |
 | `getBacktestResult` | `BacktestingApi.getBacktestResult` | getBacktestResult reads an owned job; Backtest.await polls a submitted job | [backtesting](backtesting.md) |
 | `createDataset` | `DatasetApi.createDataset` | createDataset returns initial metadata and its first upload session | [datasets](datasets.md) |

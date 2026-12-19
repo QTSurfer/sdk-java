@@ -92,6 +92,10 @@ import com.qtsurfer.api.sdk.LiveSignalsQuery;
 import com.qtsurfer.api.sdk.LiveCommandRequestBuilder;
 import com.qtsurfer.api.sdk.Strategy;
 import com.qtsurfer.api.sdk.Sweep;
+import com.qtsurfer.api.sdk.SweepGroup;
+import com.qtsurfer.api.sdk.SweepGroupOptions;
+import com.qtsurfer.api.sdk.SweepGroupRank;
+import com.qtsurfer.api.sdk.SweepGroupRequest;
 import com.qtsurfer.api.sdk.SweepOptions;
 import com.qtsurfer.api.sdk.SweepRequest;
 import com.qtsurfer.api.sdk.UpdateLiveParamsRequestBuilder;
@@ -144,7 +148,7 @@ import java.util.function.Supplier;
  * <p>Exposes the same workflow surface as {@code QTSurfer}: {@code compile},
  * {@code validateStrategy}, {@code strategyState}, {@code listStrategies},
  * {@code deleteStrategy}, {@code getStrategyCode}, dataset management, {@code backtest},
- * {@code backtestResult}, {@code sweep}, {@code exchanges},
+ * {@code backtestResult}, {@code sweep}, {@code executeSweepGroup}, {@code exchanges},
  * {@code instruments}, {@code tickers}, {@code klines}.
  * Method semantics are unchanged — only the bearer token management differs.
  *
@@ -737,6 +741,48 @@ public final class AuthenticatedClient {
     public CompletableFuture<Sweep> sweep(SweepRequest request, SweepOptions opts) {
         Objects.requireNonNull(request, "request");
         return withRefreshOn401Async(() -> sweepWorkflow.submit(request, opts));
+    }
+
+    /**
+     * Equivalent to {@link #executeSweepGroup(SweepGroupRequest, SweepGroupOptions)} with
+     * {@link SweepGroupOptions#defaults()}.
+     *
+     * @param request the datasets and the grid
+     * @return the handle, once the platform has accepted the group
+     */
+    public CompletableFuture<SweepGroup> executeSweepGroup(SweepGroupRequest request) {
+        return executeSweepGroup(request, SweepGroupOptions.defaults());
+    }
+
+    /**
+     * Run one parameter sweep over several of your own datasets and resolve once the platform has
+     * accepted the group, handing back a {@link SweepGroup} that keeps polling the leaderboard in
+     * the background. See
+     * {@link com.qtsurfer.api.sdk.QTSurfer#executeSweepGroup(SweepGroupRequest, SweepGroupOptions)}
+     * for the workflow, the errors, and why a group is not prepared beforehand, and
+     * {@link SweepGroup#await()} for how to read what it found.
+     *
+     * <p>A {@code 401} during compile (see {@link #compile(String, BacktestOptions)}) or submission
+     * triggers one token refresh and then restarts the <em>entire</em> pipeline from compile, not
+     * just the stage that failed. One limit is worth knowing: this does not cover the background
+     * leaderboard poll, which starts after this future has already resolved and surfaces on
+     * {@link SweepGroup#await()} instead. The handle-scoped {@link SweepGroup#getResult(SweepGroupRank)}
+     * and {@link SweepGroup#cancel()} sit outside the policy for the same reason.
+     *
+     * <p>This call resolves the session's token synchronously before scheduling any async work: on
+     * a session with no cached or stored token, it blocks to mint one and throws
+     * {@link com.qtsurfer.api.sdk.errors.QTSAuthError} directly (not through the returned future)
+     * if that mint fails.
+     *
+     * @param request the datasets and the grid
+     * @param opts    tuning knobs (poll interval, timeout, progress callback, leaderboard order)
+     *                applied to the execute stage; {@code null} takes
+     *                {@link SweepGroupOptions#defaults()}
+     * @return the handle, once the platform has accepted the group
+     */
+    public CompletableFuture<SweepGroup> executeSweepGroup(SweepGroupRequest request, SweepGroupOptions opts) {
+        Objects.requireNonNull(request, "request");
+        return withRefreshOn401Async(() -> sweepWorkflow.submitGroup(request, opts));
     }
 
     /**

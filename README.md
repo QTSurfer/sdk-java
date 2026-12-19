@@ -113,7 +113,7 @@ The README is an entry point; the source documentation follows the API's functio
 | --- | --- |
 | Authentication | [docs/auth.md](docs/auth.md) |
 | Exchanges, instrument listings, and downloads | [docs/market_data.md](docs/market_data.md) |
-| Backtests, parameter sweeps, late attachment, and equity curves | [docs/backtesting.md](docs/backtesting.md) |
+| Backtests, parameter sweeps over one or several datasets, notice data, late attachment, and equity curves | [docs/backtesting.md](docs/backtesting.md) |
 | Equity-curve format and transforms | [API guide](https://www.qtsurfer.com/docs/developers/api/equity_curves) |
 | Strategies and validation | [docs/strategy.md](docs/strategy.md) |
 | Writing Java strategy source | [API guide](https://www.qtsurfer.com/docs/strategies/java/strategy_coding) |

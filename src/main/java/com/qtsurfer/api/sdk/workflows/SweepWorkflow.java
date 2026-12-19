@@ -3,6 +3,10 @@ package com.qtsurfer.api.sdk.workflows;
 import com.qtsurfer.api.client.api.BacktestingApi;
 import com.qtsurfer.api.client.model.DataSourceType;
 import com.qtsurfer.api.client.model.ExecuteSweepAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupRequest;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResult;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResultProgress;
 import com.qtsurfer.api.client.model.ExecuteSweepRequest;
 import com.qtsurfer.api.client.model.ExecuteSweepResult;
 import com.qtsurfer.api.client.model.PrepareRequest;
@@ -12,14 +16,21 @@ import com.qtsurfer.api.client.model.SweepSensitivity;
 import com.qtsurfer.api.client.model.SweepSpecRequest;
 import com.qtsurfer.api.client.model.WalkForwardRequest;
 import com.qtsurfer.api.sdk.BacktestStage;
+import com.qtsurfer.api.sdk.ParamAxis;
 import com.qtsurfer.api.sdk.Sweep;
 import com.qtsurfer.api.sdk.Sweep.State;
+import com.qtsurfer.api.sdk.SweepGroup;
+import com.qtsurfer.api.sdk.SweepGroupOptions;
+import com.qtsurfer.api.sdk.SweepGroupProgressEvent;
+import com.qtsurfer.api.sdk.SweepGroupRank;
+import com.qtsurfer.api.sdk.SweepGroupRequest;
 import com.qtsurfer.api.sdk.SweepObjective;
 import com.qtsurfer.api.sdk.SweepOptions;
 import com.qtsurfer.api.sdk.SweepOrder;
 import com.qtsurfer.api.sdk.SweepProgressEvent;
 import com.qtsurfer.api.sdk.SweepRanking;
 import com.qtsurfer.api.sdk.SweepRequest;
+import com.qtsurfer.api.sdk.SweepSampler;
 import com.qtsurfer.api.sdk.WalkForwardSpec;
 import com.qtsurfer.api.sdk.errors.QTSCanceledError;
 import com.qtsurfer.api.sdk.errors.QTSError;
@@ -41,13 +52,15 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.SubmissionPublisher;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 /**
  * Orchestrates compile → prepare → executeSweep over
  * {@code com.qtsurfer:api-client}, and polls the leaderboard until the sweep
  * stops advancing. Sibling of {@link BacktestWorkflow}, sharing its prepare
- * stage and its polling loop.
+ * stage and its polling loop. It also runs a sweep group, which has no prepare
+ * stage: see {@link #submitGroup(SweepGroupRequest, SweepGroupOptions)}.
  *
  * <p><strong>One call, not composable stages, and deliberately so.</strong> The
  * execute-sweep endpoint is addressed by the id of an already-prepared dataset,
@@ -113,6 +126,42 @@ public final class SweepWorkflow {
         }, executor);
     }
 
+    /**
+     * Compile and submit a sweep group over several of the caller's datasets.
+     * Resolves with a {@link SweepGroup} once the platform has accepted it; the
+     * leaderboard keeps being polled in the background to feed progress events
+     * and resolve {@link SweepGroup#await()}.
+     *
+     * <p>There is no prepare stage and no {@code requestId} here: the group
+     * names its datasets, and the platform prepares each of them itself when it
+     * accepts the submit. The workflow is compile, then submit. The poll stops
+     * on any status other than {@code RUNNING}, which is also what releases the
+     * group from the account's running executions.
+     *
+     * @param req  the datasets, the grid, and the optional attach
+     * @param opts tuning knobs; {@code null} takes {@link SweepGroupOptions#defaults()}
+     * @return the handle, once accepted
+     */
+    public CompletableFuture<SweepGroup> submitGroup(SweepGroupRequest req, SweepGroupOptions opts) {
+        Objects.requireNonNull(req, "request");
+        SweepGroupOptions safeOpts = opts != null ? opts : SweepGroupOptions.defaults();
+
+        return CompletableFuture.supplyAsync(() -> {
+            emit(safeOpts.onProgress(), new SweepGroupProgressEvent(BacktestStage.COMPILING, null));
+            String strategyId = compileStrategy(req.strategy());
+
+            emit(safeOpts.onProgress(), new SweepGroupProgressEvent(BacktestStage.EXECUTING, null));
+            ExecuteSweepGroupAccepted accepted = ApiCalls.call(
+                    () -> backtestingApi.executeSweepGroup(req.type(), buildGroupBody(req, strategyId)),
+                    "Sweep group submission failed",
+                    QTSExecutionError::new);
+            if (accepted == null || accepted.getGroupId() == null) {
+                throw new QTSExecutionError("Missing groupId in executeSweepGroup response");
+            }
+            return buildGroup(accepted, strategyId, req, safeOpts);
+        }, executor);
+    }
+
     private String prepareData(SweepRequest req, SweepOptions opts) {
         PrepareRequest body = new PrepareRequest()
                 .from(req.from())
@@ -136,17 +185,29 @@ public final class SweepWorkflow {
                         BacktestStage.PREPARING, 100.0, state.getCoverageRatio(), null)));
     }
 
-    private ExecuteSweepRequest buildSweepBody(SweepRequest req, String strategyId) {
+    /**
+     * The grid of a sweep, built in one place so that a sweep and a sweep group
+     * given the same axes, sampler, seed and objective send the same grid.
+     */
+    private static SweepSpecRequest buildSweepSpec(
+            Map<String, ParamAxis> grid, SweepSampler sampler, Integer samples, Long seed,
+            SweepObjective objective) {
         Map<String, SweepAxis> params = new LinkedHashMap<>();
-        req.params().forEach((name, axis) -> params.put(name, axis.wire()));
+        grid.forEach((name, axis) -> params.put(name, axis.wire()));
 
         SweepSpecRequest spec = new SweepSpecRequest().params(params);
-        if (req.sampler() != null) spec.sampler(req.sampler().wire());
-        if (req.samples() != null) spec.samples(req.samples());
-        if (req.seed() != null) spec.seed(req.seed());
-        if (req.objective() != null) {
-            spec.objective(SweepSpecRequest.ObjectiveEnum.fromValue(req.objective().wire()));
+        if (sampler != null) spec.sampler(sampler.wire());
+        if (samples != null) spec.samples(samples);
+        if (seed != null) spec.seed(seed);
+        if (objective != null) {
+            spec.objective(SweepSpecRequest.ObjectiveEnum.fromValue(objective.wire()));
         }
+        return spec;
+    }
+
+    private ExecuteSweepRequest buildSweepBody(SweepRequest req, String strategyId) {
+        SweepSpecRequest spec = buildSweepSpec(
+                req.params(), req.sampler(), req.samples(), req.seed(), req.objective());
 
         ExecuteSweepRequest body = new ExecuteSweepRequest()
                 .strategyId(strategyId)
@@ -154,7 +215,9 @@ public final class SweepWorkflow {
                 .baseConfig(req.baseConfig())
                 .offset(req.offset())
                 .offsets(req.offsets())
-                .attachDelay(req.attachDelay());
+                .attachDelay(req.attachDelay())
+                // Nothing is sent when there is no notice data, as before the field existed.
+                .attachContext(req.attachContext().isEmpty() ? null : req.attachContext());
 
         WalkForwardSpec wf = req.walkForward();
         if (wf != null) {
@@ -169,6 +232,24 @@ public final class SweepWorkflow {
             body.storeSignals(req.storeSignals());
         }
         return body;
+    }
+
+    private ExecuteSweepGroupRequest buildGroupBody(SweepGroupRequest req, String strategyId) {
+        // The generated body starts both id lists empty, and an empty list is sent, not left out. A
+        // submit that named a collection would then also carry datasetIds, and one that named
+        // datasets would carry excludeDatasetIds without a collection; the platform refuses both.
+        // Only the list the request actually uses goes on the wire.
+        return new ExecuteSweepGroupRequest()
+                .strategyId(strategyId)
+                .sweep(buildSweepSpec(
+                        req.params(), req.sampler(), req.samples(), req.seed(), req.objective()))
+                .baseConfig(req.baseConfig())
+                .equityCurve(req.equityCurve())
+                .collectionId(req.collectionId())
+                .excludeDatasetIds(req.excludeDatasetIds().isEmpty() ? null : req.excludeDatasetIds())
+                .datasetIds(req.datasetIds().isEmpty() ? null : req.datasetIds())
+                .offset(req.offset())
+                .attachDelay(req.attachDelay());
     }
 
     private Sweep buildSweep(
@@ -224,6 +305,98 @@ public final class SweepWorkflow {
                         req.exchangeId(), req.type(), requestId, sweepId, order, ranking, offset, QTSError::new),
                 (objective, offset) -> readSensitivity(
                         req.exchangeId(), req.type(), requestId, sweepId, objective, offset));
+    }
+
+    private SweepGroup buildGroup(
+            ExecuteSweepGroupAccepted accepted, String strategyId,
+            SweepGroupRequest req, SweepGroupOptions opts) {
+
+        String groupId = accepted.getGroupId();
+        SubmissionPublisher<SweepGroupProgressEvent> publisher = new SubmissionPublisher<>(executor, 16);
+        AtomicReference<SweepGroup.State> state = new AtomicReference<>(SweepGroup.State.EXECUTING);
+        CompletableFuture<ExecuteSweepGroupResult> resultFuture = new CompletableFuture<>();
+
+        Consumer<SweepGroupProgressEvent> progressSink = p -> {
+            emit(opts.onProgress(), p);
+            publisher.submit(p);
+        };
+
+        // Like a sweep, this does not cancel the polling future: the platform reports CANCELLED at
+        // once and keeps the datasets that had finished, and the poll is how the SDK hands those
+        // back. Unlike a sweep there are no shards to drain, so CANCELLED ends the poll.
+        Runnable cancelHook = () -> {
+            try {
+                backtestingApi.cancelSweepGroup(req.type(), groupId);
+            } catch (Exception ignore) {
+                // Best effort
+            }
+        };
+
+        CompletableFuture.supplyAsync(
+                () -> pollGroup(groupId, req, opts, progressSink),
+                executor
+        ).whenComplete((result, err) -> {
+            try {
+                if (err != null) {
+                    Throwable cause = unwrap(err);
+                    state.set(cause instanceof QTSCanceledError
+                            ? SweepGroup.State.CANCELED : SweepGroup.State.FAILED);
+                    resultFuture.completeExceptionally(cause);
+                    publisher.closeExceptionally(cause);
+                } else {
+                    state.set(isGroupCancelled(result)
+                            ? SweepGroup.State.CANCELED : SweepGroup.State.COMPLETED);
+                    resultFuture.complete(result);
+                    publisher.close();
+                }
+            } catch (Throwable t) {
+                log.warn("Sweep group finalization raised", t);
+            }
+        });
+
+        return new SweepGroup(
+                accepted, strategyId, resultFuture, publisher, state, cancelHook,
+                rank -> readGroup(req.type(), groupId, rank, QTSError::new));
+    }
+
+    private ExecuteSweepGroupResult pollGroup(
+            String groupId,
+            SweepGroupRequest req,
+            SweepGroupOptions opts,
+            Consumer<SweepGroupProgressEvent> progressSink) {
+
+        ExecuteSweepGroupResult finalResult = Polling.poll(
+                BacktestStage.EXECUTING.toString(),
+                opts.pollInterval(), opts.maxPollInterval(), opts.timeout(),
+                () -> readGroup(req.type(), groupId, opts.rank(), QTSExecutionError::new),
+                SweepWorkflow::groupStillRunning,
+                r -> progressSink.accept(new SweepGroupProgressEvent(
+                        BacktestStage.EXECUTING, groupPercentOf(r), r == null ? null : r.getProgress())));
+
+        log.info("Sweep group {} finished: status={} vectors={} failed={}",
+                groupId,
+                groupStatusOf(finalResult),
+                finalResult != null ? finalResult.getLeaderboardSize() : null,
+                finalResult != null && finalResult.getFailed() != null ? finalResult.getFailed().size() : null);
+        return finalResult;
+    }
+
+    /**
+     * One read of the group's leaderboard. Both the background poll and the
+     * handle's re-read go through here, so the route and the {@code rank}
+     * parameter are encoded in exactly one place. The caller chooses the error
+     * type, as for {@link #readResults}: a transport fault under the poll is the
+     * group failing to advance, and under a re-read it is just a read that did
+     * not arrive.
+     */
+    private ExecuteSweepGroupResult readGroup(
+            DataSourceType type, String groupId, SweepGroupRank rank,
+            BiFunction<String, Throwable, ? extends QTSError> errorCtor) {
+        return ApiCalls.call(
+                () -> backtestingApi.getSweepGroupResult(
+                        type, groupId, rank != null ? rank.wire() : null),
+                "Sweep group result request failed",
+                errorCtor);
     }
 
     private ExecuteSweepResult pollSweep(
@@ -337,7 +510,41 @@ public final class SweepWorkflow {
         return (p.getDone().doubleValue() / p.getTotal()) * 100.0;
     }
 
-    private static void emit(Consumer<SweepProgressEvent> sink, SweepProgressEvent p) {
+    /**
+     * Status of a group snapshot, or {@code null} when the response carries
+     * none, so that a body-less response is a poll and not a
+     * {@code NullPointerException} inside the retry predicate (see
+     * {@link #statusOf}).
+     */
+    private static ExecuteSweepGroupResult.StatusEnum groupStatusOf(ExecuteSweepGroupResult result) {
+        return result == null ? null : result.getStatus();
+    }
+
+    private static boolean isGroupCancelled(ExecuteSweepGroupResult result) {
+        return groupStatusOf(result) == ExecuteSweepGroupResult.StatusEnum.CANCELLED;
+    }
+
+    /**
+     * Only {@code RUNNING} keeps the poll going. {@code COMPLETED},
+     * {@code PARTIAL} and {@code CANCELLED} are all final, and a cancelled
+     * group has no runs left to drain, so no further read changes the answer.
+     */
+    private static boolean groupStillRunning(ExecuteSweepGroupResult result) {
+        return StatusNormalizer.normalize(groupStatusOf(result)) == Normalized.IN_PROGRESS;
+    }
+
+    /**
+     * Percentage of the group's runs that have finished, from the run counts
+     * rather than the dataset counts beside them, which measure another unit.
+     */
+    private static Double groupPercentOf(ExecuteSweepGroupResult result) {
+        if (result == null || result.getProgress() == null) return null;
+        ExecuteSweepGroupResultProgress p = result.getProgress();
+        if (p.getRunsDone() == null || p.getRuns() == null || p.getRuns() <= 0) return null;
+        return (p.getRunsDone().doubleValue() / p.getRuns()) * 100.0;
+    }
+
+    private static <T> void emit(Consumer<T> sink, T p) {
         if (sink == null) return;
         try {
             sink.accept(p);

@@ -144,6 +144,106 @@ class BuildersTest {
     }
 
     @Test
+    void backtestRequestCarriesAttachContextAsImmutableText() {
+        BacktestRequest request = BacktestRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-04-13T00:00:00Z")
+                .to("2026-04-14T00:00:00Z")
+                .attachContext("risk.score", "72")
+                .attachContext("risk.source", "provider")
+                .build();
+
+        assertEquals(Map.of("risk.score", "72", "risk.source", "provider"), request.attachContext());
+        assertThrows(UnsupportedOperationException.class, () -> request.attachContext().put("other", "1"));
+    }
+
+    @Test
+    void backtestRequestAttachContextMapReplacesTheEntriesAndTheSameKeyReplacesItsValue() {
+        BacktestRequest request = BacktestRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-04-13T00:00:00Z")
+                .to("2026-04-14T00:00:00Z")
+                .attachContext("risk.score", "72")
+                .attachContext(Map.of("risk.band", "high"))
+                .attachContext("risk.band", "low")
+                .build();
+
+        assertEquals(Map.of("risk.band", "low"), request.attachContext());
+    }
+
+    @Test
+    void backtestRequestWithoutAttachContextGivesTheStrategyNone() {
+        BacktestRequest built = BacktestRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-04-13T00:00:00Z")
+                .to("2026-04-14T00:00:00Z")
+                .build();
+        // The record as it was before attachContext: same fields, same arity.
+        BacktestRequest legacy = new BacktestRequest("class S {}", "binance", "BTC/USDT",
+                "2026-04-13T00:00:00Z", "2026-04-14T00:00:00Z", null, null, null, null, null, Map.of(),
+                null, "1m", "5s");
+
+        assertTrue(built.attachContext().isEmpty());
+        assertTrue(legacy.attachContext().isEmpty());
+        assertEquals("1m", legacy.offset());
+        assertEquals("5s", legacy.attachDelay());
+    }
+
+    @Test
+    void backtestRequestRejectsANullAttachContextEntry() {
+        BacktestRequest.Builder builder = BacktestRequest.builder();
+
+        assertThrows(NullPointerException.class, () -> builder.attachContext("risk.score", null));
+        assertThrows(NullPointerException.class, () -> builder.attachContext(null, "72"));
+        assertThrows(NullPointerException.class, () -> builder.attachContext((Map<String, String>) null));
+    }
+
+    @Test
+    void sweepRequestCarriesAttachContextAsImmutableText() {
+        SweepRequest request = SweepRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-01-01T00:00:00Z")
+                .to("2026-02-01T00:00:00Z")
+                .param("rsiPeriod", ParamAxis.range(7, 28, 1))
+                .attachContext("risk.score", "72")
+                .attachContext(Map.of("risk.band", "high"))
+                .build();
+
+        assertEquals(Map.of("risk.band", "high"), request.attachContext());
+        assertThrows(UnsupportedOperationException.class, () -> request.attachContext().put("other", "1"));
+    }
+
+    @Test
+    void sweepRequestWithoutAttachContextGivesTheStrategiesNone() {
+        SweepRequest built = SweepRequest.builder()
+                .strategy("class S {}")
+                .exchangeId("binance")
+                .instrument("BTC/USDT")
+                .from("2026-01-01T00:00:00Z")
+                .to("2026-02-01T00:00:00Z")
+                .param("rsiPeriod", ParamAxis.range(7, 28, 1))
+                .build();
+        // The record as it was before attachContext: same fields, same arity.
+        SweepRequest legacy = new SweepRequest("class S {}", "binance", "BTC/USDT",
+                "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z",
+                Map.of("rsiPeriod", ParamAxis.range(7, 28, 1)),
+                null, null, null, null, null, null, null, null, null, null, null, "1m", null, "5s");
+
+        assertTrue(built.attachContext().isEmpty());
+        assertTrue(legacy.attachContext().isEmpty());
+        assertEquals("1m", legacy.offset());
+        assertEquals("5s", legacy.attachDelay());
+    }
+
+    @Test
     void backtestOptionsDefaultsHaveSaneValues() {
         BacktestOptions opts = BacktestOptions.defaults();
         assertEquals(BacktestOptions.DEFAULT_POLL_INTERVAL, opts.pollInterval());

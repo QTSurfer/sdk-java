@@ -29,6 +29,7 @@ import java.time.Duration;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
@@ -36,6 +37,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -206,6 +208,50 @@ class BacktestWorkflowTest {
         ArgumentCaptor<ExecuteBacktestRequest> body = ArgumentCaptor.forClass(ExecuteBacktestRequest.class);
         verify(backtestingApi).executeBacktest(anyString(), eq(DataSourceType.TICKER), body.capture());
         assertEquals(baseConfig, body.getValue().getBaseConfig());
+    }
+
+    /** The notice data goes out with the execute request, as text to text. */
+    @Test
+    void sendsAttachContextWithTheExecuteRequest() throws Exception {
+        stubASuccessfulRun();
+
+        BacktestRequest request = BacktestRequest.builder()
+                .strategy("class S {}").exchangeId("binance").instrument("BTC/USDT")
+                .from("2026-01-01").to("2026-01-02")
+                .attachContext("risk.score", "72").build();
+        workflow.runFull(request, fastOpts()).get(10, TimeUnit.SECONDS);
+
+        ArgumentCaptor<ExecuteBacktestRequest> body = ArgumentCaptor.forClass(ExecuteBacktestRequest.class);
+        verify(backtestingApi).executeBacktest(anyString(), eq(DataSourceType.TICKER), body.capture());
+        assertEquals(Map.of("risk.score", "72"), body.getValue().getAttachContext());
+    }
+
+    /**
+     * The generated body starts with an empty map, which would be sent as {@code {}} on every
+     * request; a run without notice data sends nothing, as it did before the field existed.
+     */
+    @Test
+    void sendsNoAttachContextWhenTheRunHasNone() throws Exception {
+        stubASuccessfulRun();
+
+        workflow.runFull(REQ, fastOpts()).get(10, TimeUnit.SECONDS);
+
+        ArgumentCaptor<ExecuteBacktestRequest> body = ArgumentCaptor.forClass(ExecuteBacktestRequest.class);
+        verify(backtestingApi).executeBacktest(anyString(), eq(DataSourceType.TICKER), body.capture());
+        assertNull(body.getValue().getAttachContext());
+    }
+
+    private void stubASuccessfulRun() throws Exception {
+        when(strategyClient.compile("class S {}")).thenReturn("strategy-abc");
+        when(backtestingApi.prepareBacktest(anyString(), eq(DataSourceType.TICKER), any(PrepareRequest.class)))
+                .thenReturn(new PrepareAccepted().jobId("prep-1").cadence("1s"));
+        when(backtestingApi.getPrepareStatus(anyString(), eq(DataSourceType.TICKER), eq("prep-1")))
+                .thenReturn(new PrepareJobState().status(PrepareJobState.StatusEnum.COMPLETED));
+        when(backtestingApi.executeBacktest(anyString(), eq(DataSourceType.TICKER), any(ExecuteBacktestRequest.class)))
+                .thenReturn(new AcceptedJob().jobId("exec-1"));
+        when(backtestingApi.getBacktestResult(anyString(), eq(DataSourceType.TICKER), eq("exec-1")))
+                .thenReturn(new BacktestJobResult().state(new JobState().status(JobState.StatusEnum.COMPLETED))
+                        .results(new ResultMap()));
     }
 
     @Test

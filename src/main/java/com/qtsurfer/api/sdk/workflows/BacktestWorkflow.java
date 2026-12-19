@@ -209,6 +209,9 @@ public final class BacktestWorkflow {
         if (!req.params().isEmpty()) {
             body.params(wireParams(req.params()));
         }
+        // The generated body starts with an empty map and would send {} for every request; the
+        // platform reads that as no data, but a request without notice data should stay as it was.
+        body.attachContext(req.attachContext().isEmpty() ? null : req.attachContext());
         return body;
     }
 

@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.45.0] — 2026-12-19
+
+### Added ✨
+
+- Give a backtest or a sweep strategy notice data with `attachContext(key, value)` or
+  `attachContext(Map)` on `BacktestRequest` and `SweepRequest`. Read it back from
+  `ResultMap.getAttachContext()`, `Sweep.getAccepted().getAttachContext()` and
+  `ExecuteSweepResult.getAttachContext()`.
+- Run one parameter sweep over a collection, or over a list of your own datasets, and rank each
+  vector across all of them with `executeSweepGroup(SweepGroupRequest)` on `QTSurfer` and
+  `AuthenticatedClient`. Build the request with `SweepGroupRequest.builder()` and tune the wait
+  with `SweepGroupOptions` (leaderboard order, poll intervals, timeout, progress callback).
+- Follow a sweep group through the `SweepGroup` handle: `getAccepted()` for the frozen datasets
+  and seed, `getProgress()` and `getState()`, `await()` for the leaderboard, `getResult(rank)` to
+  read it again in another `SweepGroupRank` order, and `cancel()` to stop it. `PARTIAL` and
+  `CANCELLED` are terminal and resolve `await()` with the result; `getFailed()` names each
+  dataset that did not complete.
+- Read `runInfo` on backtest, sweep, group and paper results. On a group leaderboard, read
+  `entered` on every dataset cell; `winRate` and `profitRatio` are absent (`null`), not zero, when
+  a vector has no entries, and `profitRatio` is also absent when no entry lost.
+
+### Changed 🔄
+
+- Adopt OpenAPI 0.128.101 and API client 0.34.0. A backtest or a sweep without `attachContext`
+  sends the same request as before.
+
 ## [0.44.0] — 2026-12-18
 
 ### Added ✨

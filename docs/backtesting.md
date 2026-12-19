@@ -196,6 +196,207 @@ available row in deterministic `runIx` order; the ranked view may be capped and 
 `PARTIAL` is terminal: some shards failed and their rows are absent. `Sweep.cancel()` requests a
 stop between vectors, preserves completed rows, and resolves `await()` with the cancelled result.
 
+## Notice data for the strategy
+
+Live, a strategy can read `data` that a notice carries when it attaches. A backtest or a sweep has
+no notice, so it takes the same text from its request. `attachContext` is a flat map of text to
+text, and the strategy reads it in `onAttach` through `getData`, `hasData`, `getDataCount` and
+`getDataKey`. Set it one entry at a time, or all at once, on `BacktestRequest` and `SweepRequest`:
+
+```java
+ResultMap result = qts.executeBacktest(BacktestRequest.builder()
+        .strategy(source)
+        .exchangeId("binance")
+        .instrument("BTC/USDT")
+        .from("2026-04-13T00:00:00Z")
+        .to("2026-04-14T00:00:00Z")
+        .attachContext("risk.score", "72")
+        .attachContext("risk.band", "medium")
+        .build()).join();
+
+Map<String, String> given = result.getAttachContext(); // what the strategy was given, as sent
+
+SweepRequest sweepRequest = SweepRequest.builder()
+        .strategy(source)
+        .exchangeId("binance")
+        .instrument("BTC/USDT")
+        .from("2026-01-01T00:00:00Z")
+        .to("2026-02-01T00:00:00Z")
+        .param("maxRisk", ParamAxis.range(40, 90, 10))
+        .attachContext(Map.of("risk.score", "72"))
+        .build();
+```
+
+- `attachContext(String key, String value)` adds or replaces one entry. `attachContext(Map)`
+  replaces every entry set so far. A `null` key, value or map is rejected with
+  `NullPointerException`. The request holds an immutable copy.
+- The platform sets the limits, and the SDK does not check them: up to 32 entries, each key lower
+  case, starting with a letter and made of letters, digits and `_` with parts separated by `.`
+  (`risk.score`), at most 64 characters, and each value a string of 1 to 256 characters with no
+  control characters. A number is sent as text (`"72"`). A map outside the limits fails the submit
+  with a `QTSError` for HTTP `400` and the platform's message, and nothing is created.
+- No entries is the same as never calling it: nothing is sent, the run is the one the request
+  would be without the field, and the result has no `attachContext` (`null`).
+- It is part of the run. The same request with another `attachContext` is another job or sweep,
+  and the same entries in another order are the same one.
+- A sweep takes one map for the whole sweep: every vector reads the same data, and so does every
+  offset and every fold. It cannot be an axis. To compare two scores, submit two sweeps.
+- The echo is on `ResultMap.getAttachContext()` for a backtest, and on
+  `sweep.getAccepted().getAttachContext()` and `ExecuteSweepResult.getAttachContext()` for a sweep.
+- A sweep over several datasets does not take it: `SweepGroupRequest` has no such setting.
+
+Every result also says what produced it in `getRunInfo()`: the same block on a backtest result,
+on every view of a sweep result, and on a group result. A field that does not apply is `null`.
+
+## Sweeps over several datasets
+
+`executeSweepGroup(request)` runs one parameter sweep over several of your own datasets and ranks
+each parameter vector by how it did across all of them, not on one. Each dataset gets an ordinary
+sweep with the same grid, the same seed and the same `baseConfig`, over the whole span of its
+current version. Name the datasets with a collection, optionally less some of its datasets, or
+with the datasets themselves:
+
+```java
+SweepGroupRequest request = SweepGroupRequest.builder()
+        .strategy(source)
+        .collectionId("dc_3f9a1c2e7b0d4a5f")
+        .excludeDatasetIds(List.of("ds_c41d07ab9e5f2638"))
+        .param("rsiPeriod", ParamAxis.range(7, 28, 1))
+        .param("useTrendFilter", ParamAxis.of(true, false))
+        .objective(SweepObjective.SHARPE)
+        .seed(487221L)
+        .build();
+
+SweepGroup group = qts.executeSweepGroup(request, SweepGroupOptions.builder()
+        .rank(SweepGroupRank.PROFIT_RATIO)
+        .onProgress(event -> System.out.println(event.stage() + " " + event.percent()))
+        .build()).join();
+
+// What acceptance already answers, before any run has finished.
+ExecuteSweepGroupAccepted accepted = group.getAccepted();
+System.out.println(group.getId() + ": " + accepted.getTotalRuns() + " runs over "
+        + accepted.getDatasets().size() + " datasets, seed " + accepted.getSeed()
+        + (accepted.getQueued() ? "" : ", an identical group already existed"));
+
+ExecuteSweepGroupResult result = group.await().join();
+if (result.getStatus() == ExecuteSweepGroupResult.StatusEnum.PARTIAL) {
+    result.getFailed().forEach(failed ->
+            System.out.println(failed.getDatasetId() + " did not complete: " + failed.getReason()));
+}
+for (SweepGroupVector vector : result.getLeaderboard()) {
+    System.out.println(vector.getRank() + " " + vector.getParams()
+            + " entries=" + vector.getEntries() + "/" + vector.getDatasets()
+            + " winRate=" + vector.getWinRate()
+            + " profitRatio=" + vector.getProfitRatio()
+            + " total=" + vector.getTotalPnlPct());
+}
+
+// The same vectors in another order: a read, not a new run.
+ExecuteSweepGroupResult byTotal = group.getResult(SweepGroupRank.TOTAL);
+
+// Stop it. await() then resolves with the datasets that had already finished.
+boolean asked = group.cancel();
+```
+
+A list of datasets is named the same way, with at least two: `.datasetIds(List.of("ds_a", "ds_b"))`.
+Exactly one of `collectionId` and `datasetIds` is set; the request refuses both, neither, a
+`datasetIds` with fewer than two datasets, and `excludeDatasetIds` without `collectionId`, before
+anything is sent.
+
+### Request
+
+| Builder method | Meaning and default |
+| --- | --- |
+| `strategy` | Required. Strategy source, compiled once and reused by every trial of every dataset. |
+| `collectionId` | Run the datasets of this collection that have not been deleted. Mutually exclusive with `datasetIds`. An unknown collection, or one that is not yours, is `404`. |
+| `excludeDatasetIds` | Datasets of the collection to leave out. Only with `collectionId`. Default none. An id that is not in the collection is `400`, so a typo is not taken for an exclusion. |
+| `datasetIds` | The datasets to run, at least two. Mutually exclusive with `collectionId`. |
+| `param`, `params` | The grid: one axis per strategy property, the same for every dataset. At least one. |
+| `sampler`, `samples` | How the grid becomes the vectors run. Default: the platform's default, the full cross product. `samples` is how many vectors `RANDOM` and `LHS` draw and is ignored by `GRID`. |
+| `seed` | Reproducibility seed, shared by every dataset. Default: the platform generates one, so each submit is a new group. Send the seed in `group.getAccepted().getSeed()` to repeat a group. |
+| `objective` | The metric each dataset's own sweep optimizes. Default: the platform's. It does not order the group leaderboard; `SweepGroupRank` does. |
+| `equityCurve` | Which trials keep curves in each dataset's sweep. Default: the platform's. |
+| `baseConfig` | Execution settings shared by every trial of every dataset, the execution emulator included. Default: the platform's. |
+| `type` | `DataSourceType.TICKER` by default, or `KLINE`. A kline group needs every dataset to hold candles; a ticker group takes either. The type applies to the submit, the polls, the reads and the cancel. |
+| `offset`, `attachDelay` | Attach late, as for a single sweep. The same offset or timestamp applies to every dataset, and an attach outside the data of any dataset is `400`. `attachDelay` defaults to zero. |
+
+A group has no `exchangeId`, `instrument`, `from` or `to`: its data is your datasets, each over its
+whole current version. It does not take `offsets`, `walkForward` or `attachContext`; the platform
+answers `400`, and the request has no setting for them. Submit a `SweepRequest` of one dataset for
+those. `minTradeFloor` and `shards` are left to the platform and are not exposed.
+
+### Options
+
+| `SweepGroupOptions` builder method | Meaning and default |
+| --- | --- |
+| `rank` | Order of the leaderboard `await()` resolves with: `WIN_RATE`, `PROFIT_RATIO` or `TOTAL`. Default: the platform's order, `WIN_RATE`; no `rank` parameter is sent. The result's `getRank()` says the order it is in. |
+| `pollInterval`, `maxPollInterval` | Exponential backoff between reads. Default 2 seconds, growing to 15 seconds. |
+| `timeout` | Bound on the SDK's wait for the group to end. Default none. |
+| `onProgress` | Called on each stage change and after each poll with a `SweepGroupProgressEvent`. |
+
+A group has two stages, `COMPILING` and `EXECUTING`. It has no prepare stage: the platform prepares
+each dataset itself once it accepts the submit, so a progress event never reports `PREPARING`. The
+event's `percent` is runs finished out of the runs of the whole group; `snapshot` carries the
+platform's counts, in datasets and in runs, which are not interchangeable.
+
+### Ranking
+
+- `WIN_RATE` (the default): `winRate`, then `profitRatio`, then `totalPnlPct`, each descending.
+- `PROFIT_RATIO`: `profitRatio`, then `winRate`, then `totalPnlPct`.
+- `TOTAL`: `totalPnlPct`, then `winRate`, then `profitRatio`.
+
+In every order a vector with at least one entry comes before one with none, a vector that aborted
+on any dataset comes after all the others, and `gridIx` ascending settles a tie. A `profitRatio`
+that is absent because no entry lost counts as the highest value.
+
+### Reading the leaderboard
+
+- `entries` is the number of datasets where the vector closed at least one trade and did not
+  abort. A position still open when the data ends is not counted. `wins` is the number of entries
+  whose `pnlPct` is above zero.
+- `winRate` is `wins / entries`, the share of datasets where the vector gained, not the share of
+  trades that won. It is absent (`null`) when `entries` is `0`.
+- `profitRatio` is the sum of the gains over the absolute value of the sum of the losses across the
+  entries. It is absent (`null`) when no entry lost, because there is nothing to divide by, and then
+  the vector ranks as the best. It is also absent when `entries` is `0`. Read `getEntries()` to tell
+  the two apart.
+- Every `byDataset` cell carries `entered`. With `entered` false the cell's `pnlPct` and `pnl` are
+  not a gain or a loss of the vector: it did not trade on that dataset, or its run aborted.
+- `totalPnlPct` and every ratio are built from `pnlPct`, never from `pnl`: a collection mixes
+  instruments, and only a percentage adds up across them. Read `pnl` one dataset at a time.
+- The default view is capped. When `getTruncated()` is `true` the leaderboard holds fewer vectors
+  than `getLeaderboardSize()`.
+
+### Statuses and the end of the wait
+
+| `getStatus()` | Meaning | `await()` and `getState()` |
+| --- | --- | --- |
+| `RUNNING` | At least one dataset's sweep has not ended. The leaderboard counts only the datasets that have, so it is partial and its order can change. | The only status the poll keeps waiting on. State `EXECUTING`. |
+| `COMPLETED` | Every dataset's sweep completed. | Resolves. State `COMPLETED`. |
+| `PARTIAL` | Every dataset's sweep has ended and at least one did not complete. `getFailed()` names each with its reason, and the leaderboard still counts what they produced. | Terminal: resolves normally, it is not an error. State `COMPLETED`. |
+| `CANCELLED` | The group was cancelled. The platform reports it at once, so there is no wait for runs to drain. The datasets that had finished stay in the leaderboard. | Terminal: resolves normally with that leaderboard. State `CANCELED`. |
+
+`await()` completes exceptionally only for a transport failure, an HTTP error or the `timeout`.
+Read `getStatus()` to tell the three terminal statuses apart.
+
+A group counts as one of your running executions, however many datasets it holds, until a read
+shows that it ended or it is cancelled. Let the poll run to its end, or call `cancel()`, rather
+than abandoning the handle. `cancel()` is best effort and returns `true` when it asked the
+platform to stop; it does not raise if the platform cannot be reached, and the poll then keeps
+reading until the group ends. A `timeout` bounds the SDK's wait only: `await()` fails with
+`QTSTimeoutError` and the handle becomes `FAILED`, while the group keeps running on the platform.
+`group.getResult()` still reads it.
+
+### Errors
+
+A rejected submit fails the returned future with `QTSExecutionError` and the platform's message:
+`400` for an invalid selection, grid, attach or dataset, or a group over the platform's limits for
+one; `404` for an unknown collection or one that is not yours; `402` and `409` as for a single
+sweep (a plan that does not allow it; a compiled strategy incompatible with the current engine,
+which you compile again and resubmit); and `429` when sweep capacity or your concurrency limit is
+reached. `group.getResult(...)` is a read: its failure is a plain `QTSError` and never fails the
+group.
+
 ## Walk-forward and sensitivity
 
 `WalkForwardSpec.of(folds, trainPercent)` re-optimizes each fold on its training window and scores
