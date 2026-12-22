@@ -118,3 +118,10 @@ existing token retains the scopes it had when issued. See the
 Custom token stores must preserve the nested map when serializing `AuthTokenResponse`. If an old
 persisted token has the former `scopes: []` shape, discard it and obtain a new token, or migrate
 only an empty legacy list to `{}` before reading it with the current generated model.
+
+### Rate limits
+
+The gateway can return HTTP 429 with `Retry-After`; read it through
+`QTSError.getResponseHeaders()`. The SDK waits automatically for retryable reads
+within a workflow's polling budget. An operation that starts work is not
+automatically retried on 429.

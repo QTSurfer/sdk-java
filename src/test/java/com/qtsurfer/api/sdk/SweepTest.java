@@ -99,6 +99,12 @@ class SweepTest {
         if (path.endsWith("/prepare")) return new Response(202, PREPARE_ACCEPTED);
         if (path.contains("/prepare/")) return new Response(200, PREPARE_DONE);
         if (path.endsWith("/sensitivity")) return new Response(200, sensitivityBody.get());
+        if (path.endsWith("/validate")) {
+            return new Response(200, """
+                    {"totalRuns":6,"gridSize":3,"shards":1,"offsets":["10m","20d"],
+                     "outOfRange":[{"offset":"20d","reason":"After the prepared range"}]}
+                    """);
+        }
         if ("POST".equals(method)) return new Response(sweepAcceptedStatus.get(), sweepAcceptedBody.get());
         if ("DELETE".equals(method)) {
             cancelRequested.set(true);
@@ -173,6 +179,20 @@ class SweepTest {
      * wrappers in the generated client, and getting them wrong produces a body that
      * still serializes — just not into a grid.
      */
+    @Test
+    void dryRunReportsEveryInvalidOffsetWithoutSubmitting() throws Exception {
+        var result = qts.validateSweep(request().offsets(List.of("10m", "20d"))
+                        .attachContext(Map.of("delaySec", 1.50, "enabled", true)).build(), fastOpts().build())
+                .get(10, TimeUnit.SECONDS);
+
+        assertEquals(6, result.getTotalRuns());
+        assertEquals("20d", result.getOutOfRange().get(0).getOffset());
+        assertFalse(recorded.stream().anyMatch(call -> call.path().endsWith("/executeSweep/prep-1")));
+        var context = MAPPER.readTree(call("POST", "/validate").body()).get("attachContext");
+        assertEquals("1.5", context.get("delaySec").textValue());
+        assertEquals("true", context.get("enabled").textValue());
+    }
+
     @Test
     void sendsTheGridAsTheApiSpellsIt() throws Exception {
         sweepResults.add(completed());

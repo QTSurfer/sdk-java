@@ -10,6 +10,7 @@ when an application needs those lower-level calls directly.
 | Operation ID | Generated client | SDK entry point or deliberate boundary | Guide |
 | --- | --- | --- | --- |
 | `authenticate` | `AuthApi.authenticate` | QTSurfer.authenticate; AuthenticatedClient.refresh (API-key sessions; token-source sessions call the `TokenSource` instead); token exposes optional API-key `key_exp` | [auth](auth.md) |
+| `listPlans` | `AccountApi.listPlans` | getPlans; conditional cache revalidation | [account](account.md) |
 | `getAccount` | `AccountApi.getAccount` | getAccount; includes scopes, import-range limits, and optional `apiKeyExpiresAt` | [account](account.md) |
 | `getAccountUsage` | `AccountApi.getAccountUsage` | getAccountUsage | [account](account.md) |
 | `listExchangeListings` | `ExchangeApi.listExchangeListings` | `getExchangeListings` | [guide](market_data.md) |
@@ -30,6 +31,7 @@ when an application needs those lower-level calls directly.
 | `executeSweepGroup` | `BacktestingApi.executeSweepGroup` | executeSweepGroup returns a SweepGroup handle; a collection or a list of datasets, ranked across all of them | [backtesting](backtesting.md#sweeps-over-several-datasets) |
 | `getSweepGroupResult` | `BacktestingApi.getSweepGroupResult` | SweepGroup.await polls until the group is no longer running, waiting out a `429`; SweepGroup.getResult re-reads the leaderboard in another order. Not wrapped as a standalone call by group id | [backtesting](backtesting.md#sweeps-over-several-datasets) |
 | `cancelSweepGroup` | `BacktestingApi.cancelSweepGroup` | SweepGroup.cancel. Not wrapped as a standalone call by group id | [backtesting](backtesting.md#sweeps-over-several-datasets) |
+| `validateSweep` | `BacktestingApi.validateSweep` | validateSweep compiles and prepares, then checks the identical request without queuing a sweep | [backtesting](backtesting.md) |
 | `getSweepResult` | `BacktestingApi.getSweepResult` | Sweep.getResults; Sweep.await, which waits out a `429` while polling | [backtesting](backtesting.md) |
 | `cancelSweep` | `BacktestingApi.cancelSweep` | Sweep.cancel; await waits for pending shards to settle | [backtesting](backtesting.md) |
 | `getSweepSensitivity` | `BacktestingApi.getSweepSensitivity` | Sweep.getSensitivity | [backtesting](backtesting.md) |

@@ -35,6 +35,8 @@ import com.qtsurfer.api.sdk.internal.StrategyCompileClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.qtsurfer.api.sdk.internal.AttachContexts;
+
 import java.util.Objects;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
@@ -213,7 +215,7 @@ public final class BacktestWorkflow {
         }
         // The generated body starts with an empty map and would send {} for every request; the
         // platform reads that as no data, but a request without notice data should stay as it was.
-        body.attachContext(req.attachContext().isEmpty() ? null : req.attachContext());
+        body.attachContext(AttachContexts.wire(req.attachContext()));
         return body;
     }
 

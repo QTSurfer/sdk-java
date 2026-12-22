@@ -5,6 +5,8 @@ import com.qtsurfer.api.client.model.DataSourceType;
 import com.qtsurfer.api.client.model.EquityCurveRequest;
 import com.qtsurfer.api.client.model.SweepBaseConfig;
 
+import com.qtsurfer.api.sdk.internal.AttachContexts;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,8 +70,7 @@ import java.util.Objects;
  *                         one; only valid alongside a non-null {@code datasetId}
  * @param equityCurve      which sweep trials retain curves and their default read transform;
  *                         {@code null} keeps the platform defaults
- * @param storeSignals     when {@code Boolean.TRUE}, retain emitted signals for every trial;
- *                         {@code null} keeps the platform default
+ * @param storeSignals     legacy request field; sweeps do not retain emitted signals
  * @param type             the kind of data the strategy reads, {@link DataSourceType#TICKER} (trades) or
  *                         {@link DataSourceType#KLINE} (candles); {@code null} means {@code TICKER}
  * @param baseConfig optional execution configuration, including the emulator
@@ -410,14 +411,28 @@ public record SweepRequest(
         }
 
         /**
+         * Add notice data as a text, number, or boolean. Numbers and booleans are normalized
+         * to the text the strategy reads. Pass text to preserve trailing zeros or precision.
+         *
+         * @param key case-sensitive notice key
+         * @param value text, finite number, or boolean
+         * @return this builder
+         */
+        public Builder attachContext(String key, Object value) {
+            return attachContext(key, AttachContexts.text(value));
+        }
+
+        /**
          * Replace the notice data the strategy of every run reads in {@code onAttach}. An empty map
          * gives the strategies none, as leaving it out does.
          *
-         * @param attachContext the entries, as text to text
+         * @param attachContext the entries, with text, number, or boolean values
          * @return this builder
          */
-        public Builder attachContext(Map<String, String> attachContext) {
-            Map<String, String> entries = Objects.requireNonNull(attachContext, "attachContext");
+        public Builder attachContext(Map<String, ?> attachContext) {
+            var entries = new LinkedHashMap<String, String>();
+            Objects.requireNonNull(attachContext, "attachContext").forEach(
+                    (key, value) -> entries.put(Objects.requireNonNull(key, "key"), AttachContexts.text(value)));
             this.attachContext.clear();
             this.attachContext.putAll(entries);
             return this;

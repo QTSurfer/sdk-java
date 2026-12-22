@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.47.0] — 2026-12-22
+
+### Added ✨
+
+- Read public plan limits with `getPlans` and reuse a cached response with its ETag. Account
+  results include live run, detached run, sandbox, DEX pool and instrument wildcard limits.
+- Call `validateSweep` to check a sweep's grid size, shard count and every out-of-range offset
+  before submitting it. Final sweep and sweep-group progress includes counts by outcome.
+- Read a validation error's field path through `QTSError.getField`. Live run detail reports
+  whether a source or subscription feeds the run; run economics expose the funding currency.
+- Pass numeric or boolean attach-context values to a backtest or sweep builder. Strategies
+  and results still read text, with the original key spelling.
+
+### Changed 🔄
+
+- Adopt OpenAPI 0.128.104. Explicit pool emulators share the `nextClose` default with
+  backtests and sweeps. Polling still honors the gateway's `Retry-After` on reads.
+
 ## [0.46.0] — 2026-12-19
 
 ### Added ✨

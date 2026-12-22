@@ -14,6 +14,7 @@ import com.qtsurfer.api.client.model.PrepareRequest;
 import com.qtsurfer.api.client.model.SweepAxis;
 import com.qtsurfer.api.client.model.SweepProgress;
 import com.qtsurfer.api.client.model.SweepSensitivity;
+import com.qtsurfer.api.client.model.SweepValidation;
 import com.qtsurfer.api.client.model.SweepSpecRequest;
 import com.qtsurfer.api.client.model.WalkForwardRequest;
 import com.qtsurfer.api.sdk.BacktestStage;
@@ -45,6 +46,8 @@ import com.qtsurfer.api.sdk.internal.StatusNormalizer.Normalized;
 import com.qtsurfer.api.sdk.internal.StrategyCompileClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import com.qtsurfer.api.sdk.internal.AttachContexts;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -125,6 +128,28 @@ public final class SweepWorkflow {
             // The handle addresses the sweep with the requestId of the dataset just prepared —
             // the value this workflow already knows — rather than the acceptance echo of it.
             return buildSweep(accepted, requestId, prepared.getCadence(), strategyId, req, safeOpts);
+        }, executor);
+    }
+
+    /**
+     * Compile and prepare a sweep's input, then validate the exact body used by submission.
+     *
+     * @param req the grid, instrument and window
+     * @param opts tuning knobs, or null to use defaults
+     * @return the proposed size, shards and invalid offsets
+     */
+    public CompletableFuture<SweepValidation> validate(SweepRequest req, SweepOptions opts) {
+        Objects.requireNonNull(req, "request");
+        SweepOptions safeOpts = opts != null ? opts : SweepOptions.defaults();
+        return CompletableFuture.supplyAsync(() -> {
+            emit(safeOpts.onProgress(), new SweepProgressEvent(BacktestStage.COMPILING, null));
+            String strategyId = compileStrategy(req.strategy());
+            emit(safeOpts.onProgress(), new SweepProgressEvent(BacktestStage.PREPARING, null));
+            String requestId = prepareData(req, safeOpts).getJobId();
+            return ApiCalls.call(
+                    () -> backtestingApi.validateSweep(
+                            req.exchangeId(), req.type(), requestId, buildSweepBody(req, strategyId)),
+                    "Sweep validation failed", QTSExecutionError::new);
         }, executor);
     }
 
@@ -223,7 +248,7 @@ public final class SweepWorkflow {
                 .offsets(req.offsets())
                 .attachDelay(req.attachDelay())
                 // Nothing is sent when there is no notice data, as before the field existed.
-                .attachContext(req.attachContext().isEmpty() ? null : req.attachContext());
+                .attachContext(AttachContexts.wire(req.attachContext()));
 
         WalkForwardSpec wf = req.walkForward();
         if (wf != null) {

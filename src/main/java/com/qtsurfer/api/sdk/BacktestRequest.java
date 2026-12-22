@@ -3,6 +3,8 @@ package com.qtsurfer.api.sdk;
 import com.qtsurfer.api.client.model.DataSourceType;
 import com.qtsurfer.api.client.model.EquityCurveOptions;
 import com.qtsurfer.api.client.model.SweepBaseConfig;
+import com.qtsurfer.api.sdk.internal.AttachContexts;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -270,14 +272,28 @@ public record BacktestRequest(
         }
 
         /**
+         * Add notice data as a text, number, or boolean. Numbers and booleans are normalized
+         * to the text the strategy reads. Pass text to preserve trailing zeros or precision.
+         *
+         * @param key case-sensitive notice key
+         * @param value text, finite number, or boolean
+         * @return this builder
+         */
+        public Builder attachContext(String key, Object value) {
+            return attachContext(key, AttachContexts.text(value));
+        }
+
+        /**
          * Replace the notice data the strategy reads in {@code onAttach}. An empty map gives the
          * strategy none, as leaving it out does.
          *
-         * @param attachContext the entries, as text to text
+         * @param attachContext the entries, with text, number, or boolean values
          * @return this builder
          */
-        public Builder attachContext(Map<String, String> attachContext) {
-            Map<String, String> entries = Objects.requireNonNull(attachContext, "attachContext");
+        public Builder attachContext(Map<String, ?> attachContext) {
+            var entries = new LinkedHashMap<String, String>();
+            Objects.requireNonNull(attachContext, "attachContext").forEach(
+                    (key, value) -> entries.put(Objects.requireNonNull(key, "key"), AttachContexts.text(value)));
             this.attachContext.clear();
             this.attachContext.putAll(entries);
             return this;

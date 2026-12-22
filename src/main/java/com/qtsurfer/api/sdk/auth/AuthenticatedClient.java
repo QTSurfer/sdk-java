@@ -10,6 +10,8 @@ import com.qtsurfer.api.client.model.LivePaperInstrumentList;
 import com.qtsurfer.api.client.model.LivePaperPnl;
 import com.qtsurfer.api.client.model.LivePaperRunsSummary;
 import com.qtsurfer.api.client.model.LivePaperSummary;
+import com.qtsurfer.api.sdk.PlanSnapshot;
+import com.qtsurfer.api.sdk.internal.Plans;
 import com.qtsurfer.api.sdk.internal.PaperReads;
 import com.qtsurfer.api.sdk.MarketListingsQuery;
 import com.qtsurfer.api.sdk.PaperCurvesQuery;
@@ -31,6 +33,8 @@ import com.qtsurfer.api.client.invoker.ApiClient;
 import com.qtsurfer.api.client.invoker.QTSurferFailoverHttpClient;
 import com.qtsurfer.api.client.invoker.ApiException;
 import com.qtsurfer.api.client.model.Account;
+import com.qtsurfer.api.client.model.PlanList;
+import com.qtsurfer.api.client.model.SweepValidation;
 import com.qtsurfer.api.client.model.AccountUsage;
 import com.qtsurfer.api.client.model.AuthTokenResponse;
 import com.qtsurfer.api.client.model.Collection;
@@ -710,6 +714,14 @@ public final class AuthenticatedClient {
     }
 
     /**
+     * Compile and prepare as for a sweep, then check its cost and offsets without submitting it.
+     * A successful validation reports the prospective work. Capacity is checked at submission.
+     */
+    public CompletableFuture<SweepValidation> validateSweep(SweepRequest request, SweepOptions options) {
+        return withRefreshOn401Async(() -> sweepWorkflow.validate(request, options));
+    }
+
+    /**
      * Run the full compile → prepare → executeSweep pipeline and resolve once
      * the platform has accepted the sweep, handing back a {@link Sweep} that
      * keeps polling the leaderboard in the background. See
@@ -990,6 +1002,16 @@ public final class AuthenticatedClient {
         Objects.requireNonNull(datasetId, "datasetId");
         return withRefreshOn401(() -> callDataset(
                 () -> datasetApi.openDatasetUpload(datasetId), "openDatasetUpload"));
+    }
+
+    /** Read public plan limits, in ascending plan order. */
+    public PlanList getPlans() {
+        return getPlans(null).data();
+    }
+
+    /** Read plan limits conditionally using the ETag of an earlier answer. */
+    public PlanSnapshot getPlans(String ifNoneMatch) {
+        return Plans.read(accountApi, ifNoneMatch);
     }
 
     /** Read the authenticated account's tier and limits. */

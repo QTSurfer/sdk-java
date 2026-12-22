@@ -55,3 +55,10 @@ available through `getMaxCexImportRangeHours()`, `getMaxCexHistoryDays()` and
 
 `getMaxCollections()` is the plan's collection quota when supplied. Exceeding it prevents creation,
 without changing existing collections or preventing their update or deletion.
+
+## Public plan limits
+
+Call `QTSurfer.builder().build().getPlans()` without credentials to list plan limits.
+Use `getPlans(previousEtag)` to check a cached representation. A snapshot with
+`notModified()` keeps the prior data. `getAccount()` adds the authenticated account's live
+run, detached-run, sandbox-duration, DEX-pool and wildcard limits.

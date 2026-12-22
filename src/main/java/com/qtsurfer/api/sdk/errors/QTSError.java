@@ -83,6 +83,11 @@ public class QTSError extends RuntimeException {
         return getResponseError().map(ResponseError::getReason);
     }
 
+    /** @return the path of a field the API rejected, such as {@code walkForward.folds} */
+    public Optional<String> getField() {
+        return getResponseError().map(ResponseError::getField);
+    }
+
     /** @return a suggested recovery request; the SDK never executes it automatically */
     public Optional<ErrorNextCall> getNext() {
         return getResponseError().map(ResponseError::getNext);

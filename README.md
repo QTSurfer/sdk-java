@@ -118,7 +118,7 @@ The README is an entry point; the source documentation follows the API's functio
 | Strategies and validation | [docs/strategy.md](docs/strategy.md) |
 | Writing Java strategy source | [API guide](https://www.qtsurfer.com/docs/strategies/java/strategy_coding) |
 | Dataset uploads and external imports | [docs/datasets.md](docs/datasets.md) |
-| Account limits and storage usage | [docs/account.md](docs/account.md) |
+| Public plans, account limits, and storage usage | [docs/account.md](docs/account.md) |
 | Live execution, run-change notifications, retained signals, and paper snapshots | [docs/live.md](docs/live.md) |
 | Complete operation mapping | [docs/api-coverage.md](docs/api-coverage.md) |
 

@@ -488,3 +488,10 @@ the query's `withCursor` to continue a paged response.
 Use `getLiveAttachmentSignals` for both Lastra downloads of an attachment from a waiting run
 started with signal recording. Retained recordings consume storage. `deleteLiveAttachmentSignals`
 removes their files when you no longer need them.
+
+## Feed diagnostics
+
+`getLiveRun` and `getLive` include `feed` when the platform supplies it, with the
+sources or subscriptions that feed the run, their free places and a warning for a
+waiting run without a feed. An explicitly selected pool emulator defaults to
+`nextClose` when the paper run omits `landing`.

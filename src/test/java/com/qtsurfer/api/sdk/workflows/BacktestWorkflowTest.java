@@ -223,7 +223,7 @@ class BacktestWorkflowTest {
 
         ArgumentCaptor<ExecuteBacktestRequest> body = ArgumentCaptor.forClass(ExecuteBacktestRequest.class);
         verify(backtestingApi).executeBacktest(anyString(), eq(DataSourceType.TICKER), body.capture());
-        assertEquals(Map.of("risk.score", "72"), body.getValue().getAttachContext());
+        assertEquals("72", body.getValue().getAttachContext().get("risk.score").getActualInstance());
     }
 
     /**

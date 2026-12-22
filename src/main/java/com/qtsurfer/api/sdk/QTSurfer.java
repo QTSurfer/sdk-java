@@ -31,6 +31,8 @@ import com.qtsurfer.api.client.model.CollectionUpdateRequest;
 import com.qtsurfer.api.client.model.CreateDatasetRequest;
 import com.qtsurfer.api.client.model.DatasetMoveRequest;
 import com.qtsurfer.api.client.model.Account;
+import com.qtsurfer.api.client.model.PlanList;
+import com.qtsurfer.api.client.model.SweepValidation;
 import com.qtsurfer.api.client.model.AccountUsage;
 import com.qtsurfer.api.client.model.Dataset;
 import com.qtsurfer.api.client.model.DataSourceType;
@@ -85,6 +87,8 @@ import com.qtsurfer.api.sdk.internal.LivePageLinks;
 import com.qtsurfer.api.sdk.internal.ValidationOutcomes;
 import com.qtsurfer.api.sdk.workflows.BacktestWorkflow;
 import com.qtsurfer.api.sdk.workflows.SweepWorkflow;
+
+import com.qtsurfer.api.sdk.internal.Plans;
 
 import java.io.InputStream;
 import java.net.URI;
@@ -519,6 +523,14 @@ public final class QTSurfer {
      */
     public CompletableFuture<Sweep> sweep(SweepRequest request) {
         return sweep(request, SweepOptions.defaults());
+    }
+
+    /**
+     * Compile and prepare as for a sweep, then check its cost and offsets without submitting it.
+     * A successful validation reports the prospective work. Capacity is checked at submission.
+     */
+    public CompletableFuture<SweepValidation> validateSweep(SweepRequest request, SweepOptions options) {
+        return sweepWorkflow.validate(request, options);
     }
 
     /**
@@ -1177,6 +1189,16 @@ public final class QTSurfer {
 
     /** Start building a {@link QTSurfer} client via the fluent {@link Builder}. */
     public static Builder builder() { return new Builder(); }
+
+    /** Read public plan limits, in ascending plan order. */
+    public PlanList getPlans() {
+        return getPlans(null).data();
+    }
+
+    /** Read plan limits conditionally using the ETag of an earlier answer. */
+    public PlanSnapshot getPlans(String ifNoneMatch) {
+        return Plans.read(accountApi, ifNoneMatch);
+    }
 
     /** Read the authenticated account's tier and limits. */
     public Account getAccount() {

@@ -502,3 +502,17 @@ ranks each vector at its weakest offset. Read one offset through
 
 An execution emulator controls simulated fills. Supply it when comparing runs that must
 apply the same fill assumptions and read the actual configuration on the result.
+
+## Validate a sweep before submitting it
+
+Pass the same `SweepRequest` and `SweepOptions` to `validateSweep` as to `sweep`.
+The SDK compiles and prepares the input, then returns the grid size, projected runs,
+shards and every out-of-range offset. Validation does not queue a sweep. Submission
+checks remaining capacity separately. `QTSError.getField()` exposes a rejected field's
+path when the platform provides one. A sweep that has already ended keeps its
+original status when cancelled. Read the terminal result for the outcome counts.
+
+Both request builders accept numbers and booleans in `attachContext`. The library
+normalizes them to the text read by the strategy. Keys retain their original case.
+Use strings when leading or trailing characters or decimal precision are meaningful.
+`storeSignals` has no effect on a sweep. Select `topN` or `topPct` to retain equity curves.
