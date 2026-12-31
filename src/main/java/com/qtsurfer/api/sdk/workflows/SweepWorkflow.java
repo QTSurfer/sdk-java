@@ -1,7 +1,9 @@
 package com.qtsurfer.api.sdk.workflows;
 
 import com.qtsurfer.api.client.api.BacktestingApi;
+import com.qtsurfer.api.client.model.BacktestList;
 import com.qtsurfer.api.client.model.DataSourceType;
+import com.qtsurfer.api.client.model.SweepGroupValidation;
 import com.qtsurfer.api.client.model.ExecuteSweepAccepted;
 import com.qtsurfer.api.client.model.ExecuteSweepGroupAccepted;
 import com.qtsurfer.api.client.model.ExecuteSweepGroupRequest;
@@ -24,7 +26,7 @@ import com.qtsurfer.api.sdk.Sweep.State;
 import com.qtsurfer.api.sdk.SweepGroup;
 import com.qtsurfer.api.sdk.SweepGroupOptions;
 import com.qtsurfer.api.sdk.SweepGroupProgressEvent;
-import com.qtsurfer.api.sdk.SweepGroupRank;
+import com.qtsurfer.api.sdk.BacktestHistoryQuery;
 import com.qtsurfer.api.sdk.SweepGroupRequest;
 import com.qtsurfer.api.sdk.SweepObjective;
 import com.qtsurfer.api.sdk.SweepOptions;
@@ -189,6 +191,27 @@ public final class SweepWorkflow {
         }, executor);
     }
 
+    /** Read retained backtest, sweep and sweep-group history for the caller. */
+    public BacktestList getBacktests(BacktestHistoryQuery query) {
+        BacktestHistoryQuery filters = query == null ? BacktestHistoryQuery.defaults() : query;
+        return ApiCalls.call(
+                () -> backtestingApi.listBacktests(filters.kind(), filters.strategyId(), filters.limit(), filters.cursor()),
+                "Backtest history request failed",
+                QTSError::new);
+    }
+
+    /** Compile and check a group without submitting any sweeps. */
+    public CompletableFuture<SweepGroupValidation> validateGroup(SweepGroupRequest request) {
+        Objects.requireNonNull(request, "request");
+        return CompletableFuture.supplyAsync(() -> {
+            String strategyId = compileStrategy(request.strategy());
+            return ApiCalls.call(
+                    () -> backtestingApi.validateSweepGroup(request.type(), buildGroupBody(request, strategyId)),
+                    "Sweep group validation failed",
+                    QTSExecutionError::new);
+        }, executor);
+    }
+
     private PrepareAccepted prepareData(SweepRequest req, SweepOptions opts) {
         PrepareRequest body = new PrepareRequest()
                 .from(req.from())
@@ -280,6 +303,7 @@ public final class SweepWorkflow {
                 .excludeDatasetIds(req.excludeDatasetIds().isEmpty() ? null : req.excludeDatasetIds())
                 .datasetIds(req.datasetIds().isEmpty() ? null : req.datasetIds())
                 .offset(req.offset())
+                .offsets(req.offsets())
                 .attachDelay(req.attachDelay());
     }
 
@@ -332,8 +356,8 @@ public final class SweepWorkflow {
 
         return new Sweep(
                 accepted, requestId, strategyId, cadence, resultFuture, publisher, state, cancelHook,
-                (order, ranking, offset) -> readResults(
-                        req.exchangeId(), req.type(), requestId, sweepId, order, ranking, offset, QTSError::new),
+                (order, ranking, offset, rank) -> readResults(
+                        req.exchangeId(), req.type(), requestId, sweepId, order, ranking, offset, rank, QTSError::new),
                 (objective, offset) -> readSensitivity(
                         req.exchangeId(), req.type(), requestId, sweepId, objective, offset));
     }
@@ -387,7 +411,7 @@ public final class SweepWorkflow {
 
         return new SweepGroup(
                 accepted, strategyId, resultFuture, publisher, state, cancelHook,
-                rank -> readGroup(req.type(), groupId, rank, QTSError::new));
+                (rank, offset) -> readGroup(req.type(), groupId, rank, offset, QTSError::new));
     }
 
     private ExecuteSweepGroupResult pollGroup(
@@ -399,7 +423,7 @@ public final class SweepWorkflow {
         ExecuteSweepGroupResult finalResult = Polling.poll(
                 BacktestStage.EXECUTING.toString(),
                 opts.pollInterval(), opts.maxPollInterval(), opts.timeout(),
-                () -> readGroup(req.type(), groupId, opts.rank(), QTSExecutionError::new),
+                () -> readGroup(req.type(), groupId, opts.rankQuery(), null, QTSExecutionError::new),
                 SweepWorkflow::groupStillRunning,
                 r -> progressSink.accept(new SweepGroupProgressEvent(
                         BacktestStage.EXECUTING, groupPercentOf(r), r == null ? null : r.getProgress())));
@@ -421,11 +445,11 @@ public final class SweepWorkflow {
      * not arrive.
      */
     private ExecuteSweepGroupResult readGroup(
-            DataSourceType type, String groupId, SweepGroupRank rank,
+            DataSourceType type, String groupId, String rank, String offset,
             BiFunction<String, Throwable, ? extends QTSError> errorCtor) {
         return ApiCalls.call(
                 () -> backtestingApi.getSweepGroupResult(
-                        type, groupId, rank != null ? rank.wire() : null),
+                        type, groupId, rank, offset),
                 "Sweep group result request failed",
                 errorCtor);
     }
@@ -441,7 +465,7 @@ public final class SweepWorkflow {
                 BacktestStage.EXECUTING.toString(),
                 opts.pollInterval(), opts.maxPollInterval(), opts.timeout(),
                 () -> readResults(req.exchangeId(), req.type(), requestId, sweepId,
-                        opts.order(), opts.ranking(), null, QTSExecutionError::new),
+                        opts.order(), opts.ranking(), null, opts.rank(), QTSExecutionError::new),
                 SweepWorkflow::stillRunning,
                 r -> progressSink.accept(new SweepProgressEvent(
                         BacktestStage.EXECUTING, percentOf(r), null, r == null ? null : r.getProgress())));
@@ -470,13 +494,13 @@ public final class SweepWorkflow {
      */
     private ExecuteSweepResult readResults(
             String exchangeId, DataSourceType type, String requestId, String sweepId,
-            SweepOrder order, SweepRanking ranking, String offset,
+            SweepOrder order, SweepRanking ranking, String offset, String rank,
             java.util.function.BiFunction<String, Throwable, ? extends QTSError> errorCtor) {
         return ApiCalls.call(
                 () -> backtestingApi.getSweepResult(
                         exchangeId, type, requestId, sweepId, null,
                         order != null ? order.wire() : null,
-                        ranking != null ? ranking.wire() : null, offset),
+                        ranking != null ? ranking.wire() : null, offset, rank),
                 "Sweep result request failed",
                 errorCtor);
     }

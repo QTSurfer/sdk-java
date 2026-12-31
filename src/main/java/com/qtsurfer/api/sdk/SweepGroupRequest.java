@@ -41,9 +41,9 @@ import java.util.Objects;
  * }</pre>
  *
  * <p>A group has no {@code exchangeId}, {@code instrument}, {@code from} or {@code to}: its data is
- * the caller's datasets, each over its whole current version. It does not take {@code offsets},
- * walk-forward validation or {@code attachContext}; submit a {@link SweepRequest} of one dataset
- * for those. {@code offset} and {@code attachDelay} are taken and apply to every dataset.
+ * the caller's datasets, each over its whole current version. Set {@code offset} or {@code offsets} and an optional
+ * {@code attachDelay} for every dataset. Use a single-dataset {@link SweepRequest} to supply
+ * walk-forward validation or {@code attachContext}.
  *
  * <p>A submit without a {@code seed} is given a new one, so it is a new group each time; send the
  * seed that {@link SweepGroup#getAccepted()} reports to repeat it.
@@ -84,7 +84,8 @@ import java.util.Objects;
  * @param offset            attach every trial of every dataset late: a duration from the first data
  *                          point of that dataset, or an ISO-8601 date-time, the same instant for all.
  *                          An attach outside the data of any dataset is answered with {@code 400}
- * @param attachDelay       duration added to the offset; the platform defaults to zero
+ * @param attachDelay       duration added to each offset; the platform defaults to zero
+ * @param offsets           two to sixteen attachment offsets for every dataset, exclusive with {@code offset}
  */
 public record SweepGroupRequest(
         String strategy,
@@ -100,8 +101,18 @@ public record SweepGroupRequest(
         SweepBaseConfig baseConfig,
         DataSourceType type,
         String offset,
-        String attachDelay
+        String attachDelay,
+        List<String> offsets
 ) {
+    /** Build a group with the single attachment offset supported by earlier SDK versions. */
+    public SweepGroupRequest(String strategy, String collectionId, List<String> excludeDatasetIds,
+                             List<String> datasetIds, Map<String, ParamAxis> params, SweepSampler sampler,
+                             Integer samples, Long seed, SweepObjective objective, EquityCurveRequest equityCurve,
+                             SweepBaseConfig baseConfig, DataSourceType type, String offset, String attachDelay) {
+        this(strategy, collectionId, excludeDatasetIds, datasetIds, params, sampler, samples, seed,
+                objective, equityCurve, baseConfig, type, offset, attachDelay, null);
+    }
+
     /**
      * @throws NullPointerException     when {@code strategy} or {@code params} is missing
      * @throws IllegalArgumentException when the datasets are not named in exactly one way, when
@@ -131,6 +142,10 @@ public record SweepGroupRequest(
         }
         params = Map.copyOf(params);
         type = type == null ? DataSourceType.TICKER : type;
+        offsets = offsets == null ? null : List.copyOf(offsets);
+        if (offsets != null && (offset != null || offsets.size() < 2 || offsets.size() > 16)) {
+            throw new IllegalArgumentException("Use two to sixteen offsets without offset");
+        }
     }
 
     /**
@@ -156,6 +171,7 @@ public record SweepGroupRequest(
         private DataSourceType type;
         private String offset;
         private String attachDelay;
+        private List<String> offsets;
 
         /**
          * @param strategy strategy source code (Java)
@@ -276,6 +292,12 @@ public record SweepGroupRequest(
         public Builder attachDelay(String attachDelay) { this.attachDelay = attachDelay; return this; }
 
         /**
+         * @param offsets attachment offsets applied to every dataset, exclusive with {@code offset}
+         * @return this builder
+         */
+        public Builder offsets(List<String> offsets) { this.offsets = offsets; return this; }
+
+        /**
          * Build the request.
          *
          * @return the immutable request
@@ -284,7 +306,7 @@ public record SweepGroupRequest(
             return new SweepGroupRequest(
                     strategy, collectionId, excludeDatasetIds, datasetIds,
                     params, sampler, samples, seed, objective, equityCurve, baseConfig,
-                    type, offset, attachDelay);
+                    type, offset, attachDelay, offsets);
         }
     }
 }

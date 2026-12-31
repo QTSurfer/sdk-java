@@ -25,6 +25,7 @@ import java.util.function.Consumer;
  *                        {@link SweepOrder#NATURAL} returns every available row untruncated, and
  *                        is the only way to reach rows the ranked view dropped when the result
  *                        reports {@code truncated}
+ * @param rank            comma-separated metrics for comparing vectors across attachment offsets
  */
 public record SweepOptions(
         Consumer<SweepProgressEvent> onProgress,
@@ -32,8 +33,15 @@ public record SweepOptions(
         Duration maxPollInterval,
         Duration timeout,
         SweepRanking ranking,
-        SweepOrder order
+        SweepOrder order,
+        String rank
 ) {
+    /** Retain the constructor for sweeps ordered without composite rank. */
+    public SweepOptions(Consumer<SweepProgressEvent> onProgress, Duration pollInterval,
+                        Duration maxPollInterval, Duration timeout, SweepRanking ranking, SweepOrder order) {
+        this(onProgress, pollInterval, maxPollInterval, timeout, ranking, order, null);
+    }
+
     /** Initial interval between polls when none is configured. */
     public static final Duration DEFAULT_POLL_INTERVAL = Duration.ofSeconds(2);
     /** Upper bound of the exponential backoff when none is configured. */
@@ -75,6 +83,7 @@ public record SweepOptions(
         private Duration timeout;
         private SweepRanking ranking;
         private SweepOrder order;
+        private String rank;
 
         /**
          * @param onProgress callback for stage transitions and poll updates
@@ -122,13 +131,19 @@ public record SweepOptions(
         public Builder order(SweepOrder order) { this.order = order; return this; }
 
         /**
+         * @param rank comma-separated ranking metrics for an offset sweep, highest priority first
+         * @return this builder
+         */
+        public Builder rank(String rank) { this.rank = rank; return this; }
+
+        /**
          * Build the options.
          *
          * @return the immutable options
          */
         public SweepOptions build() {
             return new SweepOptions(
-                    onProgress, pollInterval, maxPollInterval, timeout, ranking, order);
+                    onProgress, pollInterval, maxPollInterval, timeout, ranking, order, rank);
         }
     }
 }

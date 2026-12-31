@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -53,7 +54,8 @@ public final class SweepGroup {
     private final Flow.Publisher<SweepGroupProgressEvent> progress;
     private final AtomicReference<State> state;
     private final Runnable cancelHook;
-    private final Function<SweepGroupRank, ExecuteSweepGroupResult> resultReader;
+    private final BiFunction<String, String, ExecuteSweepGroupResult> resultReader;
+    private final Function<SweepGroupRank, ExecuteSweepGroupResult> legacyResultReader;
 
     /**
      * Internal constructor used by the SDK workflow; not part of the public contract.
@@ -74,13 +76,30 @@ public final class SweepGroup {
             AtomicReference<State> state,
             Runnable cancelHook,
             Function<SweepGroupRank, ExecuteSweepGroupResult> resultReader) {
+        this(accepted, strategyId, result, progress, state, cancelHook, null, resultReader);
+    }
+
+    /** Internal constructor that supports composite rankings and offset views. */
+    public SweepGroup(ExecuteSweepGroupAccepted accepted, String strategyId,
+                      CompletableFuture<ExecuteSweepGroupResult> result, Flow.Publisher<SweepGroupProgressEvent> progress,
+                      AtomicReference<State> state, Runnable cancelHook,
+                      BiFunction<String, String, ExecuteSweepGroupResult> resultReader) {
+        this(accepted, strategyId, result, progress, state, cancelHook, resultReader, null);
+    }
+
+    private SweepGroup(ExecuteSweepGroupAccepted accepted, String strategyId,
+                       CompletableFuture<ExecuteSweepGroupResult> result, Flow.Publisher<SweepGroupProgressEvent> progress,
+                       AtomicReference<State> state, Runnable cancelHook,
+                       BiFunction<String, String, ExecuteSweepGroupResult> resultReader,
+                       Function<SweepGroupRank, ExecuteSweepGroupResult> legacyResultReader) {
         this.accepted = Objects.requireNonNull(accepted, "accepted");
         this.strategyId = Objects.requireNonNull(strategyId, "strategyId");
         this.result = Objects.requireNonNull(result, "result");
         this.progress = Objects.requireNonNull(progress, "progress");
         this.state = Objects.requireNonNull(state, "state");
         this.cancelHook = Objects.requireNonNull(cancelHook, "cancelHook");
-        this.resultReader = Objects.requireNonNull(resultReader, "resultReader");
+        this.resultReader = resultReader;
+        this.legacyResultReader = legacyResultReader;
     }
 
     /**
@@ -225,7 +244,22 @@ public final class SweepGroup {
      * @throws QTSError on HTTP 4xx/5xx or transport failure
      */
     public ExecuteSweepGroupResult getResult(SweepGroupRank rank) {
-        return resultReader.apply(rank);
+        if (legacyResultReader != null) return legacyResultReader.apply(rank);
+        return getResult(rank == null ? null : rank.wire(), null);
+    }
+
+    /**
+     * Read a composite leaderboard, optionally restricting it to one attachment offset.
+     *
+     * @param rank comma-separated metrics, highest priority first, or null for default ordering
+     * @param offset one of the group's submitted offsets, or null to include all offsets
+     * @return the current leaderboard
+     */
+    public ExecuteSweepGroupResult getResult(String rank, String offset) {
+        if (resultReader == null) {
+            throw new UnsupportedOperationException("This handle does not support composite leaderboard reads");
+        }
+        return resultReader.apply(rank, offset);
     }
 
     /**

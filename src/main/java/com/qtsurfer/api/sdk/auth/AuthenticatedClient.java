@@ -1,5 +1,8 @@
 package com.qtsurfer.api.sdk.auth;
 
+import com.qtsurfer.api.client.model.BacktestList;
+import com.qtsurfer.api.client.model.SweepGroupValidation;
+import com.qtsurfer.api.sdk.BacktestHistoryQuery;
 import com.qtsurfer.api.client.model.ExchangeListingPage;
 import com.qtsurfer.api.client.model.GetLiveRunPaperEquity200Response;
 import com.qtsurfer.api.client.model.LiveAttachmentSignals;
@@ -719,6 +722,16 @@ public final class AuthenticatedClient {
      */
     public CompletableFuture<SweepValidation> validateSweep(SweepRequest request, SweepOptions options) {
         return withRefreshOn401Async(() -> sweepWorkflow.validate(request, options));
+    }
+
+    /** Read retained backtest, sweep and sweep-group history. */
+    public BacktestList getBacktests(BacktestHistoryQuery query) {
+        return withRefreshOn401(() -> sweepWorkflow.getBacktests(query));
+    }
+
+    /** Check the prospective work and offsets of a group without submitting it. */
+    public CompletableFuture<SweepGroupValidation> validateSweepGroup(SweepGroupRequest request) {
+        return withRefreshOn401Async(() -> sweepWorkflow.validateGroup(request));
     }
 
     /**

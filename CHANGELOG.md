@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.48.0] — 2026-12-31
+
+### Added
+
+- Page through retained backtests, sweeps and sweep groups with `getBacktests`.
+- Check a sweep group with `validateSweepGroup` before queuing it. Sweep groups support
+  multiple offsets and reading the leaderboard at a single offset.
+- Request composite leaderboard rankings for sweeps and sweep groups.
+
+### Changed
+
+- Updated the API client to 0.36.0. Use `InitialFunding.of` or `InitialFunding.byCurrency`
+  for simulation funding, and `entryPct` for entry sizing. Paper snapshots expose lost
+  positions and unfunded instruments.
+
 ## [0.47.0] — 2026-12-22
 
 ### Added ✨

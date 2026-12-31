@@ -112,6 +112,8 @@ Solana listings use case-sensitive base58 pool addresses and can omit `getFeePer
 `getPools("solana", protocol)` for discovery. Solana live runs use the token mint in the
 `pumpfun` segment. See [live execution](live.md).
 
+Weekly and quarterly candle slices are aligned to Mondays.
+
 ## Exchange listing events
 
 Use `getExchangeListings` to read listings, openings, halts, resumptions, and removals.

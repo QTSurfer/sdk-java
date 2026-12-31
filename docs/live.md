@@ -180,10 +180,10 @@ StartLiveRequest request = new StartLiveRequest()
         .name("ETH paper run")
         .relay(true)
         .paper(new LivePaperConfig()
-                .initialFunding(1_000.0)
+                .initialFunding(InitialFunding.of(1_000))
                 .feeRate(0.001)
                 .feeLeg(LivePaperConfig.FeeLegEnum.RECEIVED)
-                .percentAmountToLock(20.0)
+                .entryPct(20.0)
                 .output(LivePaperConfig.OutputEnum.SEPARATE));
 LiveRunWithStream paperRun = qts.startLive(strategyId, request);
 LivePaper snapshot = qts.getLiveRunPaper(paperRun.getRunId());
@@ -194,9 +194,13 @@ snapshot.getAccounts().forEach(account -> System.out.printf(
 
 `initialFunding` defaults to `100` per account; `feeRate` defaults to `0.001` and
 sets both buy/sell rates unless overridden; `feeLeg` defaults to `RECEIVED` (`QUOTE` and `BASE` are
-also accepted); `percentAmountToLock` defaults to the strategy setting or 10% of remaining free
+also accepted); `entryPct` defaults to the strategy setting or 10% of remaining free
 balance; `output` defaults to `SEPARATE`; `accounts` defaults to `CURRENCY`, with one shared account
-per quote currency. Set `.accounts(LivePaperConfig.AccountsEnum.INSTRUMENT)` to isolate each named
+per quote currency. Use `InitialFunding.byCurrency(Map.of("USDT", 1_000, "BTC", 1))` to set
+amounts independently. The snapshot reports instruments with missing quote funding in
+`getUnfunded()`. Each account reports unrecoverable detached positions in
+`getLostPositions()`. The previous request property `percentAmountToLock` is accepted on its
+own for compatibility. Set `.accounts(LivePaperConfig.AccountsEnum.INSTRUMENT)` to isolate each named
 instrument in its own account; wildcard instruments are not allowed in this mode. When `output` is
 `MIX`, paper events are also written into retained signals. The snapshot includes position marks,
 unrealised and total PnL when the current mark is known, and per-instrument realised results. See

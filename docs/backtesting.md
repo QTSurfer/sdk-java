@@ -164,6 +164,24 @@ if (outcome instanceof BacktestOutcome.Completed completed) {
 
 A failed or cancelled run is an outcome value here, not an exception. Unknown job ids still fail.
 
+## Retained execution history
+
+```java
+var query = new BacktestHistoryQuery(BacktestKind.SWEEP, strategyId, 20, null);
+var page = qts.getBacktests(query);
+for (var run : page.getBacktests()) {
+    System.out.println(run.getId() + " " + run.getStatus());
+}
+var next = query.next(page);
+if (next.isPresent()) {
+    var nextPage = qts.getBacktests(next.get());
+}
+```
+
+Use `BacktestHistoryQuery.defaults()` to list all kinds and strategies. History only includes
+your retained jobs and is ordered newest first. Each item's `_links.result.href` identifies
+its result. `next` preserves your filters and extracts the server's opaque cursor.
+
 ## Equity curves
 
 For a plain backtest, select the stored curve representation when building the request. The SDK
@@ -389,18 +407,28 @@ anything is sent.
 | `equityCurve` | Which trials keep curves in each dataset's sweep. Default: the platform's. |
 | `baseConfig` | Execution settings shared by every trial of every dataset, the execution emulator included. Default: the platform's. |
 | `type` | `DataSourceType.TICKER` by default, or `KLINE`. A kline group needs every dataset to hold candles; a ticker group takes either. The type applies to the submit, the polls, the reads and the cancel. |
+| `offsets` | Run every vector at each of 2 to 16 attach offsets on every dataset. Mutually exclusive with `offset`. |
 | `offset`, `attachDelay` | Attach late, as for a single sweep. The same offset or timestamp applies to every dataset, and an attach outside the data of any dataset is `400`. `attachDelay` defaults to zero. |
 
 A group has no `exchangeId`, `instrument`, `from` or `to`: its data is your datasets, each over its
-whole current version. It does not take `offsets`, `walkForward` or `attachContext`; the platform
+whole current version. It does not take `walkForward` or `attachContext`; the platform
 answers `400`, and the request has no setting for them. Submit a `SweepRequest` of one dataset for
 those. `minTradeFloor` and `shards` are left to the platform and are not exposed.
+
+Use `qts.validateSweepGroup(request).join()` to check the resolved datasets, grid size, total
+runs and any out-of-range dataset/offset pairs before submitting. Validation compiles the strategy
+and queues no runs. For quote-currency funding, pass
+`new SweepBaseConfig().initialFunding(InitialFunding.byCurrency(Map.of("USDT", 1_000, "BTC", 1)))`
+to `baseConfig`. Use `InitialFunding.of(1_000)` for a single amount. Read resolved funding from
+each dataset on the group response when currencies differ. Set entry size with
+`SweepBaseConfig.entryPct(double)`.
 
 ### Options
 
 | `SweepGroupOptions` builder method | Meaning and default |
 | --- | --- |
 | `rank` | Order of the leaderboard `await()` resolves with: `WIN_RATE`, `PROFIT_RATIO` or `TOTAL`. Default: the platform's order, `WIN_RATE`; no `rank` parameter is sent. The result's `getRank()` says the order it is in. |
+| `rankMetrics` | Comma-separated ranking metrics, most important first, such as `totalPnlPct,winRate`. Set this or `rank`. |
 | `pollInterval`, `maxPollInterval` | Exponential backoff between reads. Default 2 seconds, growing to 15 seconds. |
 | `timeout` | Bound on the SDK's wait for the group to end. Default none. |
 | `onProgress` | Called on each stage change and after each poll with a `SweepGroupProgressEvent`. |
@@ -421,6 +449,13 @@ on any dataset comes after all the others, and `gridIx` ascending settles a tie.
 that is absent because no entry lost counts as the highest value.
 
 ### Reading the leaderboard
+
+Use `group.getResult("totalPnlPct,winRate", "90m")` to re-read a multi-offset group at a
+single offset. Pass `null` for the offset to read all offsets. In that view, group cells represent
+dataset–offset pairs and report their offset. For a single-dataset sweep, set
+`SweepOptions.builder().rank("winRate,totalPnlPct")` or call
+`sweep.getResults(null, null, null, "winRate,totalPnlPct")` to order the robust results across
+offsets. The returned sweep rows include the metrics in `acrossOffsets`.
 
 - `entries` is the number of datasets where the vector closed at least one trade and did not
   abort. A position still open when the data ends is not counted. `wins` is the number of entries

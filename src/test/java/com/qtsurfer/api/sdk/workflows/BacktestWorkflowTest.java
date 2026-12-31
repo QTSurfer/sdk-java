@@ -10,6 +10,7 @@ import com.qtsurfer.api.client.model.JobState;
 import com.qtsurfer.api.client.model.PrepareRequest;
 import com.qtsurfer.api.client.model.PrepareJobState;
 import com.qtsurfer.api.client.model.ResultMap;
+import com.qtsurfer.api.client.model.InitialFunding;
 import com.qtsurfer.api.client.model.SweepBaseConfig;
 import com.qtsurfer.api.sdk.BacktestOptions;
 import com.qtsurfer.api.sdk.BacktestRequest;
@@ -199,7 +200,7 @@ class BacktestWorkflowTest {
                 .thenReturn(new BacktestJobResult().state(new JobState().status(JobState.StatusEnum.COMPLETED))
                         .results(new ResultMap()));
 
-        SweepBaseConfig baseConfig = new SweepBaseConfig().initialFunding(250.0);
+        SweepBaseConfig baseConfig = new SweepBaseConfig().initialFunding(InitialFunding.of(250));
         BacktestRequest request = BacktestRequest.builder()
                 .strategy("class S {}").exchangeId("binance").instrument("BTC/USDT")
                 .from("2026-01-01").to("2026-01-02").baseConfig(baseConfig).build();

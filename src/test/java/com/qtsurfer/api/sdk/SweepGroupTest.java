@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qtsurfer.api.client.model.DataSourceType;
 import com.qtsurfer.api.client.model.ExecuteSweepGroupResult;
+import com.qtsurfer.api.client.model.InitialFunding;
 import com.qtsurfer.api.client.model.SweepBaseConfig;
 import com.qtsurfer.api.client.model.SweepGroupCell;
 import com.qtsurfer.api.client.model.SweepGroupVector;
@@ -20,6 +21,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -100,6 +102,17 @@ class SweepGroupTest {
 
     private Response route(String method, String path) {
         if (path.endsWith("/strategy")) return new Response(200, COMPILE_BODY);
+        if (path.endsWith("/executeSweepGroup/validate")) {
+            return new Response(200, """
+                    {"totalRuns":8,"gridSize":2,"datasets":[],"offsets":["1m","3m"],
+                     "outOfRange":[{"datasetId":"ds_b","offset":"3m","reason":"outside data"}]}
+                    """);
+        }
+        if (path.endsWith("/backtests")) {
+            return new Response(200, """
+                    {"backtests":[],"_links":{"next":{"href":"/backtests?cursor=abc%2Bdef"}}}
+                    """);
+        }
         if ("POST".equals(method)) return new Response(acceptedStatus.get(), acceptedBody.get());
         if ("DELETE".equals(method)) {
             cancelRequested.set(true);
@@ -225,7 +238,7 @@ class SweepGroupTest {
         qts.executeSweepGroup(listRequest()
                         .offset("7m")
                         .attachDelay("5s")
-                        .baseConfig(new SweepBaseConfig().initialFunding(250.0))
+                        .baseConfig(new SweepBaseConfig().initialFunding(InitialFunding.of(250)))
                         .build(),
                 fastOpts().build())
                 .get(10, TimeUnit.SECONDS)
@@ -235,6 +248,44 @@ class SweepGroupTest {
         assertEquals("7m", body.get("offset").asText());
         assertEquals("5s", body.get("attachDelay").asText());
         assertEquals(250.0, body.get("baseConfig").get("initialFunding").asDouble());
+    }
+
+    @Test
+    void validatesMultipleOffsetsWithoutSubmitting() throws Exception {
+        var request = listRequest().offsets(List.of("1m", "3m"))
+                .baseConfig(new SweepBaseConfig().initialFunding(InitialFunding.byCurrency(Map.of("BTC", 2))))
+                .build();
+        var result = qts.validateSweepGroup(request).get(10, TimeUnit.SECONDS);
+
+        assertEquals(8L, result.getTotalRuns());
+        assertEquals("3m", result.getOutOfRange().get(0).getOffset());
+        JsonNode body = MAPPER.readTree(call("POST", "/executeSweepGroup/validate").body());
+        assertEquals(List.of("1m", "3m"), MAPPER.convertValue(body.get("offsets"), List.class));
+        assertEquals(2, body.at("/baseConfig/initialFunding/BTC").asInt());
+        assertFalse(recorded.stream().anyMatch(r -> r.path().endsWith("/executeSweepGroup")));
+    }
+
+    @Test
+    void readsCompositeRankAndSelectedGroupOffset() throws Exception {
+        results.add(completed());
+        SweepGroup group = qts.executeSweepGroup(listRequest().offsets(List.of("1m", "3m")).build(),
+                fastOpts().rankMetrics("totalPnlPct,winRate").build()).get(10, TimeUnit.SECONDS);
+        group.await().get(10, TimeUnit.SECONDS);
+        assertTrue(call("GET", "/executeSweepGroup/grp-1").query().contains("rank=totalPnlPct,winRate"));
+        group.getResult("profitRatio,total", "3m");
+        assertTrue(recorded.stream().anyMatch(r -> r.query() != null
+                && r.query().contains("rank=profitRatio,total") && r.query().contains("offset=3m")));
+    }
+
+    @Test
+    void readsHistoryAndCarriesFiltersIntoTheOpaqueContinuation() {
+        var query = new BacktestHistoryQuery(null, "strategy-abc", 3, null);
+        var next = query.next(qts.getBacktests(query)).orElseThrow();
+        assertEquals(new BacktestHistoryQuery(null, "strategy-abc", 3, "abc+def"), next);
+        qts.getBacktests(next);
+        assertTrue(recorded.stream().anyMatch(r -> r.path().equals("/backtests")
+                && r.query().contains("strategyId=strategy-abc") && r.query().contains("limit=3")
+                && r.query().contains("cursor=abc+def")));
     }
 
     /** Nothing is prepared beforehand: the workflow is compile, then submit. */
@@ -500,7 +551,7 @@ class SweepGroupTest {
 
         assertTrue(call("GET", "/executeSweepGroup/grp-1").query().contains("rank=total"));
         // The response is the authority on the order it is in.
-        assertEquals(ExecuteSweepGroupResult.RankEnum.TOTAL, result.getRank());
+        assertEquals("total", result.getRank());
     }
 
     // ---- re-reading the leaderboard ----

@@ -19,14 +19,22 @@ import java.util.function.Consumer;
  *                        until a read shows it has ended or it is cancelled
  * @param rank            the order of the leaderboard the poll reads. {@code null} sends no
  *                        preference and takes the platform default, {@link SweepGroupRank#WIN_RATE}
+ * @param rankMetrics      comma-separated metrics, highest priority first, exclusive with {@code rank}
  */
 public record SweepGroupOptions(
         Consumer<SweepGroupProgressEvent> onProgress,
         Duration pollInterval,
         Duration maxPollInterval,
         Duration timeout,
-        SweepGroupRank rank
+        SweepGroupRank rank,
+        String rankMetrics
 ) {
+    /** Retain the single-metric rank constructor. */
+    public SweepGroupOptions(Consumer<SweepGroupProgressEvent> onProgress, Duration pollInterval,
+                             Duration maxPollInterval, Duration timeout, SweepGroupRank rank) {
+        this(onProgress, pollInterval, maxPollInterval, timeout, rank, null);
+    }
+
     /** Initial interval between polls when none is configured. */
     public static final Duration DEFAULT_POLL_INTERVAL = SweepOptions.DEFAULT_POLL_INTERVAL;
     /** Upper bound of the exponential backoff when none is configured. */
@@ -52,8 +60,16 @@ public record SweepGroupOptions(
 
     /** Fills in the default poll intervals when either is left {@code null}. */
     public SweepGroupOptions {
+        if (rank != null && rankMetrics != null) {
+            throw new IllegalArgumentException("Use rank or rankMetrics");
+        }
         if (pollInterval == null) pollInterval = DEFAULT_POLL_INTERVAL;
         if (maxPollInterval == null) maxPollInterval = DEFAULT_MAX_POLL_INTERVAL;
+    }
+
+    /** Return the requested metric order, or null to use the platform default. */
+    public String rankQuery() {
+        return rank != null ? rank.wire() : rankMetrics;
     }
 
     /** Fluent builder for {@link SweepGroupOptions}. */
@@ -63,6 +79,7 @@ public record SweepGroupOptions(
         private Duration maxPollInterval = DEFAULT_MAX_POLL_INTERVAL;
         private Duration timeout;
         private SweepGroupRank rank;
+        private String rankMetrics;
 
         /**
          * @param onProgress callback for stage transitions and poll updates
@@ -96,12 +113,18 @@ public record SweepGroupOptions(
         public Builder rank(SweepGroupRank rank) { this.rank = rank; return this; }
 
         /**
+         * @param rankMetrics comma-separated ranking metrics, highest priority first
+         * @return this builder
+         */
+        public Builder rankMetrics(String rankMetrics) { this.rankMetrics = rankMetrics; return this; }
+
+        /**
          * Build the options.
          *
          * @return the immutable options
          */
         public SweepGroupOptions build() {
-            return new SweepGroupOptions(onProgress, pollInterval, maxPollInterval, timeout, rank);
+            return new SweepGroupOptions(onProgress, pollInterval, maxPollInterval, timeout, rank, rankMetrics);
         }
     }
 }

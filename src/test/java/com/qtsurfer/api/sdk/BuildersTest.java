@@ -1,6 +1,7 @@
 package com.qtsurfer.api.sdk;
 
 import org.junit.jupiter.api.Test;
+import com.qtsurfer.api.client.model.InitialFunding;
 import com.qtsurfer.api.client.model.SweepBaseConfig;
 
 import java.time.Duration;
@@ -130,7 +131,7 @@ class BuildersTest {
 
     @Test
     void backtestRequestBuilderAcceptsBaseConfig() {
-        SweepBaseConfig baseConfig = new SweepBaseConfig().initialFunding(250.0);
+        SweepBaseConfig baseConfig = new SweepBaseConfig().initialFunding(InitialFunding.of(250));
         BacktestRequest request = BacktestRequest.builder()
                 .strategy("class S {}")
                 .exchangeId("binance")

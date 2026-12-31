@@ -56,7 +56,7 @@ public final class Sweep {
     private final Flow.Publisher<SweepProgressEvent> progress;
     private final AtomicReference<State> state;
     private final Runnable cancelHook;
-    private final ResultsReader resultsReader;
+    private final RankedResultsReader resultsReader;
     private final BiFunction<SweepObjective, String, SweepSensitivity> sensitivityReader;
 
     /** Internal reader for one leaderboard view. */
@@ -64,6 +64,13 @@ public final class Sweep {
     public interface ResultsReader {
         /** Read the leaderboard using the supplied options and optional offset. */
         ExecuteSweepResult read(SweepOrder order, SweepRanking ranking, String offset);
+    }
+
+    /** Internal reader for one leaderboard view with optional composite rank. */
+    @FunctionalInterface
+    public interface RankedResultsReader {
+        /** Read the leaderboard using the supplied options. */
+        ExecuteSweepResult read(SweepOrder order, SweepRanking ranking, String offset, String rank);
     }
 
     /**
@@ -135,6 +142,15 @@ public final class Sweep {
             Runnable cancelHook,
             ResultsReader resultsReader,
             BiFunction<SweepObjective, String, SweepSensitivity> sensitivityReader) {
+        this(accepted, requestId, strategyId, cadence, result, progress, state, cancelHook,
+                (order, ranking, offset, rank) -> resultsReader.read(order, ranking, offset), sensitivityReader);
+    }
+
+    /** Internal constructor supporting an optional composite rank on leaderboard reads. */
+    public Sweep(ExecuteSweepAccepted accepted, String requestId, String strategyId, String cadence,
+                 CompletableFuture<ExecuteSweepResult> result, Flow.Publisher<SweepProgressEvent> progress,
+                 AtomicReference<State> state, Runnable cancelHook, RankedResultsReader resultsReader,
+                 BiFunction<SweepObjective, String, SweepSensitivity> sensitivityReader) {
         this.accepted = Objects.requireNonNull(accepted, "accepted");
         this.requestId = Objects.requireNonNull(requestId, "requestId");
         this.strategyId = Objects.requireNonNull(strategyId, "strategyId");
@@ -397,7 +413,20 @@ public final class Sweep {
      * @return the selected leaderboard and its view
      */
     public ExecuteSweepResult getResults(SweepOrder order, SweepRanking ranking, String offset) {
-        return resultsReader.read(order, ranking, offset);
+        return getResults(order, ranking, offset, null);
+    }
+
+    /**
+     * Read the leaderboard with an optional composite rank for a sweep with attachment offsets.
+     *
+     * @param order result view
+     * @param ranking row ranking mode
+     * @param offset one attachment offset, or null to include all offsets
+     * @param rank comma-separated metrics, highest priority first, or null for default ordering
+     * @return the current leaderboard
+     */
+    public ExecuteSweepResult getResults(SweepOrder order, SweepRanking ranking, String offset, String rank) {
+        return resultsReader.read(order, ranking, offset, rank);
     }
 
     /** @deprecated Use {@link #getResults(SweepOrder)}. */
